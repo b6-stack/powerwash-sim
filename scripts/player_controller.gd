@@ -14,6 +14,7 @@ const NOZZLES := [
 
 @export var move_speed: float = 4.2
 @export var touch_look_sensitivity: float = 0.0028
+@export var aim_stick_speed: float = 2.2
 @export var mouse_look_sensitivity: float = 0.0025
 
 @onready var camera: Camera3D = $Camera3D
@@ -23,6 +24,7 @@ const NOZZLES := [
 var _yaw: float = 0.0
 var _pitch: float = -0.1
 var _move_input: Vector2 = Vector2.ZERO
+var _aim_input: Vector2 = Vector2.ZERO
 var _is_spraying: bool = false
 var _nozzle_idx: int = 2
 var _spray_accum: float = 0.0
@@ -34,6 +36,10 @@ func _ready() -> void:
 
 func set_move_input(vec: Vector2) -> void:
 	_move_input = vec.limit_length(1.0)
+
+
+func set_aim_input(vec: Vector2) -> void:
+	_aim_input = vec.limit_length(1.0)
 
 
 func set_spraying(active: bool) -> void:
@@ -115,6 +121,9 @@ func _physics_process(delta: float) -> void:
 		velocity.y = 0.0
 
 	move_and_slide()
+
+	if _aim_input.length_squared() > 0.0025:
+		_rotate_look(_aim_input * aim_stick_speed * delta)
 
 	if _is_spraying:
 		_spray_accum += delta
