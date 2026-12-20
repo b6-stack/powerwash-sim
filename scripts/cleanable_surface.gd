@@ -39,6 +39,10 @@ func _process(delta: float) -> void:
 	if _dirty_tex:
 		_mask_texture.update(_mask_image)
 		_dirty_tex = false
+		var ratio := get_clean_ratio()
+		progress_changed.emit(surface_title, ratio)
+		if ratio >= completion_threshold and not is_completed:
+			_complete_surface()
 
 	if _flash_timer > 0.0:
 		_flash_timer = maxf(0.0, _flash_timer - delta * 2.5)
@@ -196,10 +200,6 @@ func _paint_circle(uv: Vector2, radius_uv: float, strength: float) -> void:
 
 	if changed:
 		_dirty_tex = true
-		var ratio := get_clean_ratio()
-		progress_changed.emit(surface_title, ratio)
-		if ratio >= completion_threshold and not is_completed:
-			_complete_surface()
 
 
 func _complete_surface() -> void:

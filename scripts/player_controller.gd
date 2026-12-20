@@ -25,7 +25,6 @@ var _pitch: float = -0.1
 var _move_input: Vector2 = Vector2.ZERO
 var _is_spraying: bool = false
 var _nozzle_idx: int = 2
-var _look_touch_id: int = -1
 var _spray_accum: float = 0.0
 
 
@@ -57,18 +56,12 @@ func _apply_nozzle_visuals() -> void:
 		(nozzle_ring.material_override as StandardMaterial3D).albedo_color = n["color"]
 
 
+func rotate_look_touch(relative: Vector2) -> void:
+	_rotate_look(relative * touch_look_sensitivity)
+
+
 func _unhandled_input(event: InputEvent) -> void:
-	if event is InputEventScreenTouch:
-		var st := event as InputEventScreenTouch
-		if st.pressed and _look_touch_id == -1:
-			_look_touch_id = st.index
-		elif not st.pressed and st.index == _look_touch_id:
-			_look_touch_id = -1
-	elif event is InputEventScreenDrag:
-		var sd := event as InputEventScreenDrag
-		if sd.index == _look_touch_id:
-			_rotate_look(sd.relative * touch_look_sensitivity)
-	elif event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+	if event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
 		_rotate_look((event as InputEventMouseMotion).relative * mouse_look_sensitivity)
 	elif event is InputEventMouseButton:
 		var mb := event as InputEventMouseButton
@@ -123,7 +116,7 @@ func _physics_process(delta: float) -> void:
 
 	if _is_spraying:
 		_spray_accum += delta
-		if _spray_accum >= 0.03:
+		if _spray_accum >= 0.04:
 			_spray_accum = 0.0
 			_perform_spray_casts()
 

@@ -18,6 +18,8 @@ extends CanvasLayer
 var _player: PlayerController
 var _surfaces: Array[CleanableSurface] = []
 var _move_touch_id: int = -1
+var _spray_touch_id: int = -1
+var _look_touch_id: int = -1
 var _toast_timer: float = 0.0
 
 
@@ -81,19 +83,46 @@ func _process(delta: float) -> void:
 func _input(event: InputEvent) -> void:
 	if event is InputEventScreenTouch:
 		var st := event as InputEventScreenTouch
-		var pad_rect := move_pad.get_global_rect()
-		if st.pressed and pad_rect.has_point(st.position) and _move_touch_id == -1:
-			_move_touch_id = st.index
-			_update_move_stick(st.position)
-			get_viewport().set_input_as_handled()
-		elif not st.pressed and st.index == _move_touch_id:
-			_move_touch_id = -1
-			_reset_move_stick()
-			get_viewport().set_input_as_handled()
+		if st.pressed:
+			if _move_touch_id == -1 and move_pad.get_global_rect().has_point(st.position):
+				_move_touch_id = st.index
+				_update_move_stick(st.position)
+				get_viewport().set_input_as_handled()
+			elif _spray_touch_id == -1 and spray_button.get_global_rect().has_point(st.position):
+				_spray_touch_id = st.index
+				if _player:
+					_player.set_spraying(true)
+				spray_button.modulate = Color(0.55, 0.90, 1.0)
+				get_viewport().set_input_as_handled()
+			elif nozzle_button.get_global_rect().has_point(st.position):
+				if _player:
+					_player.cycle_nozzle()
+				get_viewport().set_input_as_handled()
+			elif _look_touch_id == -1:
+				_look_touch_id = st.index
+				get_viewport().set_input_as_handled()
+		else:
+			if st.index == _move_touch_id:
+				_move_touch_id = -1
+				_reset_move_stick()
+				get_viewport().set_input_as_handled()
+			elif st.index == _spray_touch_id:
+				_spray_touch_id = -1
+				if _player:
+					_player.set_spraying(false)
+				spray_button.modulate = Color(1.0, 1.0, 1.0)
+				get_viewport().set_input_as_handled()
+			elif st.index == _look_touch_id:
+				_look_touch_id = -1
+				get_viewport().set_input_as_handled()
 	elif event is InputEventScreenDrag:
 		var sd := event as InputEventScreenDrag
 		if sd.index == _move_touch_id:
 			_update_move_stick(sd.position)
+			get_viewport().set_input_as_handled()
+		elif sd.index == _look_touch_id:
+			if _player:
+				_player.rotate_look_touch(sd.relative)
 			get_viewport().set_input_as_handled()
 
 

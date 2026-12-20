@@ -28,28 +28,13 @@ float noise(vec2 p) {
 	return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
 }
 
-float fbm(vec2 p) {
-	float v = 0.0;
-	float a = 0.5;
-	for (int i = 0; i < 3; i++) {
-		v += a * noise(p);
-		p *= 2.05;
-		a *= 0.5;
-	}
-	return v;
-}
-
 void fragment() {
 	float clean_mask = texture(mask_tex, UV).r;
-	float grime_pattern = fbm(UV * uv_scale * 3.0);
+	float grime_pattern = noise(UV * uv_scale * 4.0) * 0.65 + noise(UV * uv_scale * 11.0) * 0.35;
 	vec3 dirty_albedo = mix(dirt_color.rgb, grime_accent.rgb, smoothstep(0.35, 0.75, grime_pattern));
 
-	// Subtle micro-variation on clean surface too.
-	float clean_var = noise(UV * uv_scale * 6.0) * 0.06 - 0.03;
-	vec3 clean_albedo = clamp(clean_color.rgb + clean_var, 0.0, 1.0);
-
-	ALBEDO = mix(dirty_albedo, clean_albedo, clean_mask);
+	ALBEDO = mix(dirty_albedo, clean_color.rgb, clean_mask);
 	ALBEDO = mix(ALBEDO, vec3(1.0), flash_amount * 0.65);
 	ROUGHNESS = mix(dirt_roughness, clean_roughness, clean_mask);
-	SPECULAR = mix(0.15, 0.55, clean_mask);
+	SPECULAR = mix(0.15, 0.50, clean_mask);
 }
