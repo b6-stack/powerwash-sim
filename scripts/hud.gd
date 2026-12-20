@@ -34,6 +34,9 @@ func _ready() -> void:
 	spray_button.button_down.connect(func(): if _player: _player.set_spraying(true))
 	spray_button.button_up.connect(func(): if _player: _player.set_spraying(false))
 	nozzle_button.pressed.connect(func(): if _player: _player.cycle_nozzle())
+	if DisplayServer.is_touchscreen_available():
+		spray_button.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		nozzle_button.mouse_filter = Control.MOUSE_FILTER_IGNORE
 
 	for node in get_tree().get_nodes_in_group("cleanable"):
 		if node is CleanableSurface:
@@ -123,7 +126,7 @@ func _input(event: InputEvent) -> void:
 			_update_move_stick(sd.position)
 			get_viewport().set_input_as_handled()
 		elif sd.index == _look_touch_id:
-			var drag_delta := (sd.position - _look_last_pos).limit_length(80.0)
+			var drag_delta := (sd.position - _look_last_pos).limit_length(50.0)
 			_look_last_pos = sd.position
 			if _player:
 				_player.rotate_look_touch(drag_delta)

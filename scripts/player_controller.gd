@@ -61,6 +61,8 @@ func rotate_look_touch(relative: Vector2) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	if DisplayServer.is_touchscreen_available():
+		return
 	if event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
 		_rotate_look((event as InputEventMouseMotion).relative * mouse_look_sensitivity)
 	elif event is InputEventMouseButton:
