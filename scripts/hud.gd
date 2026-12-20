@@ -20,6 +20,7 @@ var _surfaces: Array[CleanableSurface] = []
 var _move_touch_id: int = -1
 var _spray_touch_id: int = -1
 var _look_touch_id: int = -1
+var _look_last_pos: Vector2 = Vector2.ZERO
 var _toast_timer: float = 0.0
 
 
@@ -100,6 +101,7 @@ func _input(event: InputEvent) -> void:
 				get_viewport().set_input_as_handled()
 			elif _look_touch_id == -1:
 				_look_touch_id = st.index
+				_look_last_pos = st.position
 				get_viewport().set_input_as_handled()
 		else:
 			if st.index == _move_touch_id:
@@ -121,8 +123,10 @@ func _input(event: InputEvent) -> void:
 			_update_move_stick(sd.position)
 			get_viewport().set_input_as_handled()
 		elif sd.index == _look_touch_id:
+			var drag_delta := (sd.position - _look_last_pos).limit_length(80.0)
+			_look_last_pos = sd.position
 			if _player:
-				_player.rotate_look_touch(sd.relative)
+				_player.rotate_look_touch(drag_delta)
 			get_viewport().set_input_as_handled()
 
 
