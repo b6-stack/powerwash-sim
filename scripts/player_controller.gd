@@ -13,7 +13,7 @@ const NOZZLES := [
 ]
 
 @export var move_speed: float = 4.2
-@export var touch_look_sensitivity: float = 0.0045
+@export var touch_look_sensitivity: float = 0.0028
 @export var mouse_look_sensitivity: float = 0.0025
 
 @onready var camera: Camera3D = $Camera3D

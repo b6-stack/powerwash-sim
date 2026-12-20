@@ -76,7 +76,8 @@ jobs:
           GODOT_BIN="/tmp/godot/Godot.app/Contents/MacOS/Godot"
           mkdir -p build/ios
           "$GODOT_BIN" --headless --import --quit || true
-          "$GODOT_BIN" --headless --export-release "iOS" build/ios/PowerWash.xcodeproj
+          "$GODOT_BIN" --headless --export-release "iOS" build/ios/PowerWash.xcodeproj || true
+          test -d build/ios/PowerWash.xcodeproj
 
           xcodebuild \
             -project build/ios/PowerWash.xcodeproj \

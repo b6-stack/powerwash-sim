@@ -126,10 +126,12 @@ func _input(event: InputEvent) -> void:
 			_update_move_stick(sd.position)
 			get_viewport().set_input_as_handled()
 		elif sd.index == _look_touch_id:
-			var drag_delta := (sd.position - _look_last_pos).limit_length(50.0)
+			var raw_delta := sd.position - _look_last_pos
 			_look_last_pos = sd.position
-			if _player:
-				_player.rotate_look_touch(drag_delta)
+			# Ignore sudden Safari touch-ID coordinate jumps.
+			if raw_delta.length() <= 100.0 and raw_delta.length_squared() > 0.25:
+				if _player:
+					_player.rotate_look_touch(raw_delta.limit_length(35.0))
 			get_viewport().set_input_as_handled()
 
 
