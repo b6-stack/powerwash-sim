@@ -1159,8 +1159,9 @@ func _step_bot(delta: float) -> void:
 					_plan_next_ring_view(_bot_target)
 				# Fan orientation tuned directly from player demo (user://bot_demo.jsonl, 128s / 1841 samples):
 				#   Walls (85%), Slats/Shrubs/Props/Posts (100%) -> VERTICAL fan for blazing-fast lateral sweeps!
-				#   Floors (79%), Glass (61%) -> HORIZONTAL fan!
-				var want_v: bool = (not n_is_floor) and (not _bot_target.is_glass)
+				#   Floors (79%), Glass (61%), flat ground grates/skimmers/stones -> HORIZONTAL fan!
+				var is_flat_low_item: bool = (nsz.y <= 0.10 and maxf(nsz.x, nsz.z) >= 0.30)
+				var want_v: bool = (not n_is_floor) and (not _bot_target.is_glass) and (not is_flat_low_item)
 				if _fan_vertical != want_v:
 					_fan_vertical = want_v
 					_apply_nozzle_visuals()
@@ -1300,10 +1301,10 @@ func _step_bot(delta: float) -> void:
 	var is_detailed := _bot_target.is_slat_or_detailed()
 	var is_glass_t := _bot_target.is_glass
 	var desired_nozzle := 3 # 40° Wide primary workhorse (matches player demo!)
-	if (_bot_view_stall_t >= 2.2 or cur_ratio >= 0.93) and obj_rad >= 0.14 and not is_detailed and not is_glass_t:
+	if (_bot_view_stall_t >= 2.0 or cur_ratio >= 0.92) and obj_rad >= 0.14 and not is_detailed and not is_glass_t:
 		desired_nozzle = 0 # 0° Pinpoint for stubborn final specks on solid parts
-	elif (_bot_view_stall_t >= 1.6 or cur_ratio >= 0.90) or dist_to_tgt > 5.0:
-		desired_nozzle = 1 # 15° Narrow for long range or tight final cleanup
+	elif (_bot_view_stall_t >= 1.3 or cur_ratio >= (0.88 if is_huge_surface else 0.84)) or dist_to_tgt > 5.0:
+		desired_nozzle = 1 # 15° Narrow for long range or tight final cleanup on multi-part props
 	elif dist_to_tgt > 4.2 and not is_huge_surface:
 		desired_nozzle = 2 # 25° Medium
 	if _nozzle_idx != desired_nozzle:

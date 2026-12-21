@@ -437,7 +437,8 @@ func bake_reachability(use_physics_probe: bool = true) -> Dictionary:
 		var is_wall_endcap := false
 		if mesh != null:
 			var ws := mesh.get_aabb().size
-			if maxf(ws.x, ws.z) >= 4.0 and minf(ws.x, ws.z) <= 0.65 and ws.y >= 1.5:
+			# Long thin perimeter walls AND horizontal copings/fascia/gutters/pool copings
+			if maxf(ws.x, ws.z) >= 3.0 and minf(ws.x, ws.z) <= 0.65 and ws.y >= 0.08:
 				var end_on_x := ws.x >= ws.z and absf(ln.x) > 0.85
 				var end_on_z := ws.z > ws.x and absf(ln.z) > 0.85
 				is_wall_endcap = end_on_x or end_on_z
