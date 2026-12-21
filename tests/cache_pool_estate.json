@@ -1,0 +1,56 @@
+{
+	"pool_estate": {
+		"Estate Coping|sh3|c-14.00,2.75,8.00|s0.55,0.10,22.50": {
+			"pass": false,
+			"ratio": 0.924
+		},
+		"Estate Coping|sh3|c14.00,2.75,8.00|s0.55,0.10,22.50": {
+			"pass": true,
+			"ratio": 1.0
+		},
+		"Pool Coping E|sh3|c1.85,0.15,4.20|s0.30,0.10,4.00": {
+			"pass": true,
+			"ratio": 1.0
+		},
+		"Pool Coping N|sh3|c-1.40,0.15,2.05|s6.75,0.10,0.30": {
+			"pass": true,
+			"ratio": 1.0
+		},
+		"Pool Coping S|sh3|c-1.40,0.15,6.35|s6.75,0.10,0.30": {
+			"pass": false,
+			"ratio": 0.734
+		},
+		"Pool Coping W|sh3|c-4.65,0.15,4.20|s0.30,0.10,4.00": {
+			"pass": true,
+			"ratio": 1.0
+		},
+		"Pool Skimmer N|sh3|c-2.80,0.10,1.65|s0.45,0.05,0.45": {
+			"pass": false,
+			"ratio": 0.0
+		},
+		"Pool Skimmer N|sh3|c-2.80,0.15,1.65|s0.45,0.05,0.45": {
+			"pass": true,
+			"ratio": 1.0
+		},
+		"Pool Skimmer S|sh3|c0.00,0.10,6.75|s0.45,0.05,0.45": {
+			"pass": false,
+			"ratio": 0.0
+		},
+		"Pool Skimmer S|sh3|c0.00,0.15,6.75|s0.45,0.05,0.45": {
+			"pass": true,
+			"ratio": 1.0
+		},
+		"Rain Gutter|sh3|c0.00,3.15,-2.10|s28.40,0.10,0.15": {
+			"pass": false,
+			"ratio": 0.933
+		},
+		"South Estate Coping|sh3|c0.00,2.75,19.00|s28.50,0.10,0.55": {
+			"pass": true,
+			"ratio": 1.0
+		},
+		"Spa Rim Coping|sh3|c6.20,0.95,1.80|s2.40,0.10,2.40": {
+			"pass": true,
+			"ratio": 1.0
+		}
+	}
+}

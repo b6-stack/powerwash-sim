@@ -432,11 +432,11 @@ func _spawn_inground_pool(parent: Node3D, pos: Vector3) -> void:
 	for ry in [0.24, 0.48]:
 		_add_part(p, "Pool Ladder Rung", Vector3(lx - 0.16, ry, 0), Vector3(0.08, 0.03, 0.52), METAL_LIGHT, 5, 3, 24, 0.008)
 
-	# Skimmer drain grates & poolside loungers
-	_add_part(p, "Pool Skimmer N", Vector3(-1.4, 0.12, -pd * 0.5 - 0.55), Vector3(0.46, 0.03, 0.46), GRATE, 8, 3, 36, 0.006, 4, 0.02, [], [], false, Vector3.ZERO, 2.0)
-	_add_part(p, "Pool Skimmer S", Vector3(1.4, 0.12, pd * 0.5 + 0.55), Vector3(0.46, 0.03, 0.46), GRATE, 8, 3, 36, 0.006, 4, 0.02, [], [], false, Vector3.ZERO, 2.0)
-	_spawn_pool_lounger(p, Vector3(-1.5, 0.11, pd * 0.5 + 1.45), 180)
-	_spawn_pool_lounger(p, Vector3(0.4, 0.11, pd * 0.5 + 1.45), 180)
+	# Skimmer drain grates & poolside loungers (deck top = 0.15, patio top = 0.0)
+	_add_part(p, "Pool Skimmer N", Vector3(-1.4, 0.165, -pd * 0.5 - 0.55), Vector3(0.46, 0.03, 0.46), GRATE, 8, 3, 36, 0.006, 4, 0.02, [], [], false, Vector3.ZERO, 2.0)
+	_add_part(p, "Pool Skimmer S", Vector3(1.4, 0.165, pd * 0.5 + 0.55), Vector3(0.46, 0.03, 0.46), GRATE, 8, 3, 36, 0.006, 4, 0.02, [], [], false, Vector3.ZERO, 2.0)
+	_spawn_pool_lounger(p, Vector3(-1.5, 0.0, pd * 0.5 + 2.15), 180)
+	_spawn_pool_lounger(p, Vector3(0.4, 0.0, pd * 0.5 + 2.15), 180)
 
 
 func _spawn_aboveground_pool(parent: Node3D, pos: Vector3) -> void:

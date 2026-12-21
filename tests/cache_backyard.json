@@ -1,0 +1,36 @@
+{
+	"backyard": {
+		"E Coping North|sh3|c7.00,2.45,-0.25|s0.50,0.10,5.30": {
+			"pass": true,
+			"ratio": 1.0
+		},
+		"E Coping South|sh3|c7.00,2.45,5.25|s0.50,0.10,5.30": {
+			"pass": true,
+			"ratio": 1.0
+		},
+		"East Garden Coping|sh3|c5.05,0.60,1.65|s0.35,0.10,4.75": {
+			"pass": true,
+			"ratio": 1.0
+		},
+		"Roof Fascia|sh3|c0.00,3.30,-2.20|s14.60,0.20,0.10": {
+			"pass": false,
+			"ratio": 0.0
+		},
+		"South Wall Coping|sh3|c0.00,2.45,8.00|s13.40,0.10,0.50": {
+			"pass": true,
+			"ratio": 1.0
+		},
+		"W Coping North|sh3|c-7.00,2.45,-0.25|s0.50,0.10,5.30": {
+			"pass": true,
+			"ratio": 1.0
+		},
+		"W Coping South|sh3|c-7.00,2.45,5.25|s0.50,0.10,5.30": {
+			"pass": true,
+			"ratio": 1.0
+		},
+		"West Garden Coping|sh3|c-5.05,0.60,2.95|s0.35,0.10,5.35": {
+			"pass": true,
+			"ratio": 1.0
+		}
+	}
+}

@@ -4,13 +4,14 @@ extends SceneTree
 ## runs test ONLY failed or newly added parts in seconds instead of minutes!
 ##
 ## Usage:
-##   godot --headless --path . --script res://tests/bot_harness.gd -- <level_id> [--all] [--max-frames N] [--stall-frames N]
+##   godot --headless --path . --script res://tests/bot_harness.gd -- <level_id> [--all] [--only pat1,pat2] [--max-frames N] [--stall-frames N]
 
 const CACHE_DIR := "res://tests"
 
 var _frames := 0
 var _lvl_id := "backyard"
 var _run_all := false
+var _only_patterns: PackedStringArray = PackedStringArray()
 var _max_frames := 180000
 var _stall_limit := 18000
 var _lvl_cfg: Dictionary = {}
@@ -31,6 +32,9 @@ func _init() -> void:
 		var a := args[i]
 		if a == "--all":
 			_run_all = true
+		elif a == "--only" and i + 1 < args.size():
+			_only_patterns = args[i + 1].split(",", false)
+			i += 1
 		elif a == "--max-frames" and i + 1 < args.size():
 			_max_frames = args[i + 1].to_int()
 			i += 1
@@ -78,7 +82,16 @@ func _physics_process(_d: float) -> bool:
 		for p in _all_parts:
 			var k := _make_key(p)
 			_part_keys[p.get_instance_id()] = k
-			if (not _run_all) and lvl_cache.has(k) and bool((lvl_cache[k] as Dictionary).get("pass", false)):
+			var in_slice := _only_patterns.is_empty()
+			if not in_slice:
+				for pat in _only_patterns:
+					if p.surface_title.findn(pat.strip_edges()) >= 0:
+						in_slice = true
+						break
+			if not in_slice:
+				_force_complete_quiet(p)
+				_skipped_passed += 1
+			elif (not _run_all) and lvl_cache.has(k) and bool((lvl_cache[k] as Dictionary).get("pass", false)):
 				# Already verified PASS -> complete silently so the bot skips straight to remaining work!
 				_force_complete_quiet(p)
 				_skipped_passed += 1
@@ -170,7 +183,9 @@ func _force_complete_quiet(p: CleanableSurface) -> void:
 
 func _record_results() -> void:
 	var lvl_map: Dictionary = _cache.get(_lvl_id, {})
-	for p in _all_parts:
+	# Only write results for parts actually tested in this run so --only slices never overwrite other parts!
+	var targets := _active_parts if not _only_patterns.is_empty() else _all_parts
+	for p in targets:
 		var k: String = _part_keys.get(p.get_instance_id(), _make_key(p))
 		lvl_map[k] = {
 			"pass": bool(p.is_completed),

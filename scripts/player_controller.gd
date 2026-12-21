@@ -1161,7 +1161,8 @@ func _step_bot(delta: float) -> void:
 				#   Walls (85%), Slats/Shrubs/Props/Posts (100%) -> VERTICAL fan for blazing-fast lateral sweeps!
 				#   Floors (79%), Glass (61%), flat ground grates/skimmers/stones -> HORIZONTAL fan!
 				var is_flat_low_item: bool = (nsz.y <= 0.10 and maxf(nsz.x, nsz.z) >= 0.30)
-				var want_v: bool = (not n_is_floor) and (not _bot_target.is_glass) and (not is_flat_low_item)
+				var is_thin_horiz_strip: bool = (nsz.y <= 0.35 and maxf(nsz.x, nsz.z) >= 1.5)
+				var want_v: bool = (not n_is_floor) and (not _bot_target.is_glass) and (not is_flat_low_item) and (not is_thin_horiz_strip)
 				if _fan_vertical != want_v:
 					_fan_vertical = want_v
 					_apply_nozzle_visuals()
@@ -1300,8 +1301,9 @@ func _step_bot(delta: float) -> void:
 	#   drop to 15° Narrow / 0° Pinpoint ONLY for stubborn final specks (>=90%) or stalls!
 	var is_detailed := _bot_target.is_slat_or_detailed()
 	var is_glass_t := _bot_target.is_glass
+	var is_thin_wall_trim := is_wall_mode and obj_sz.y <= 0.30
 	var desired_nozzle := 3 # 40° Wide primary workhorse (matches player demo!)
-	if (_bot_view_stall_t >= 2.0 or cur_ratio >= 0.92) and obj_rad >= 0.14 and not is_detailed and not is_glass_t:
+	if (_bot_view_stall_t >= 2.0 or (cur_ratio >= (0.96 if is_thin_wall_trim else 0.92))) and obj_rad >= 0.14 and not is_detailed and not is_glass_t:
 		desired_nozzle = 0 # 0° Pinpoint for stubborn final specks on solid parts
 	elif (_bot_view_stall_t >= 1.3 or cur_ratio >= (0.88 if is_huge_surface else 0.84)) or dist_to_tgt > 5.0:
 		desired_nozzle = 1 # 15° Narrow for long range or tight final cleanup on multi-part props
@@ -1497,6 +1499,11 @@ func _build_bot_ring_map(surf: CleanableSurface) -> void:
 		var r_far := clampf(surf_ext + (1.65 if is_low_or_thin else 1.95), 1.75, 3.3)
 		var r_tight := clampf(surf_ext + 0.92, 0.95, 2.15)
 		var r_wide := clampf(surf_ext + 2.55, 2.6, 4.3)
+		var try_radii := [r_mid, r_far, r_tight, r_wide]
+		# Pool copings face inward across 4m+ of water -> probe far enough to reach the opposite solid deck!
+		if surf.surface_title.to_lower().find("pool coping") >= 0:
+			try_radii.append(clampf(surf_ext + 4.85, 4.4, 5.6))
+			try_radii.append(clampf(surf_ext + 5.6, 5.2, 6.2))
 		var valid := false
 		var chosen_pos := Vector3(ctr.x + dir.x * r_mid, global_position.y, ctr.z + dir.z * r_mid)
 		var chosen_eye := chosen_pos + Vector3(0, probe_eye_h, 0)
@@ -1504,7 +1511,7 @@ func _build_bot_ring_map(surf: CleanableSurface) -> void:
 		var fallback_eye := chosen_eye
 		var has_elev_fallback := false
 
-		for try_r in [r_mid, r_far, r_tight, r_wide]:
+		for try_r in try_radii:
 			var cand := Vector3(ctr.x + dir.x * try_r, global_position.y, ctr.z + dir.z * try_r)
 			# 1. Grounded floor check
 			var gq := PhysicsRayQueryParameters3D.create(cand + Vector3(0, 1.4, 0), cand + Vector3(0, -1.6, 0))
@@ -1659,8 +1666,8 @@ func _bot_defer_target(surf: CleanableSurface) -> void:
 
 func _bot_is_floor_surface(s: CleanableSurface, sz: Vector3) -> bool:
 	var tl := s.surface_title.to_lower()
-	# Narrow ledges/copings/gutters (min <= 0.85m) are wall trim, NOT floors!
-	if tl.find("coping") >= 0 or tl.find("gutter") >= 0 or tl.find("sill") >= 0 or tl.find("ledge") >= 0 or tl.find("track") >= 0:
+	# Narrow ledges/copings/gutters/jacuzzi rims are NOT ground floors!
+	if tl.find("coping") >= 0 or tl.find("rim") >= 0 or tl.find("gutter") >= 0 or tl.find("sill") >= 0 or tl.find("ledge") >= 0 or tl.find("track") >= 0:
 		return false
 	return (sz.y <= 0.25 and minf(sz.x, sz.z) > 0.85 and maxf(sz.x, sz.z) >= 2.0) or tl.find("floor") >= 0 or tl.find("carpet") >= 0 or tl.find("patio") >= 0 or tl.find("sidewalk") >= 0 or tl.find("tiles") >= 0
 
@@ -1668,8 +1675,8 @@ func _bot_is_floor_surface(s: CleanableSurface, sz: Vector3) -> bool:
 func _bot_is_wall_surface(s: CleanableSurface, sz: Vector3) -> bool:
 	var tl := s.surface_title.to_lower()
 	var pn := s.get_parent().name.to_lower() if s.get_parent() != null else ""
-	# Columns & freestanding pillars are 4-sided 3D props (use 360° ring!), NOT 1-sided flat walls!
-	if tl.find("column") >= 0 or (tl.find("pillar") >= 0 and tl.find("cap") < 0):
+	# Columns, freestanding pillars, pool copings & jacuzzi rims are multi-sided 3D props (use 360° ring!), NOT 1-sided flat walls!
+	if tl.find("column") >= 0 or tl.find("pool coping") >= 0 or tl.find("spa rim") >= 0 or (tl.find("pillar") >= 0 and tl.find("cap") < 0):
 		return false
 	var named_wall := (pn.find("wall") >= 0 or tl.find("wall") >= 0 or tl.find("siding") >= 0 or tl.find("foundation") >= 0 or tl.find("coping") >= 0 or tl.find("fascia") >= 0 or tl.find("soffit") >= 0 or tl.find("roof") >= 0 or tl.find("gutter") >= 0 or tl.find("lintel") >= 0)
 	var thin_wide_vert := (maxf(sz.x, sz.z) >= 2.4 and minf(sz.x, sz.z) <= 0.65 and sz.y >= 1.2)

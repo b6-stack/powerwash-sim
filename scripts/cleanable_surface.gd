@@ -438,7 +438,7 @@ func bake_reachability(use_physics_probe: bool = true) -> Dictionary:
 		if mesh != null:
 			var ws := mesh.get_aabb().size
 			# Long thin perimeter walls AND horizontal copings/fascia/gutters/pool copings
-			if maxf(ws.x, ws.z) >= 3.0 and minf(ws.x, ws.z) <= 0.65 and ws.y >= 0.08:
+			if maxf(ws.x, ws.z) >= 3.0 and minf(ws.x, ws.z) <= 0.65 and ws.y >= 0.06:
 				var end_on_x := ws.x >= ws.z and absf(ln.x) > 0.85
 				var end_on_z := ws.z > ws.x and absf(ln.z) > 0.85
 				is_wall_endcap = end_on_x or end_on_z
@@ -459,14 +459,20 @@ func bake_reachability(use_physics_probe: bool = true) -> Dictionary:
 
 		_rasterize_tri_uv(geo_buf, res, uv0, uv1, uv2)
 
-		# Occlusion probe: catches inner slat gaps (2.5cm), flush wall backs, AND leg caps buried inside seats!
+		# Occlusion probe: catches inner slat gaps (2.5cm), flush wall backs, buried copings/skimmers, AND leg caps!
 		var occluded := false
+		var self_rids: Array[RID] = []
 		if space != null:
+			for ch in get_children():
+				if ch is CollisionObject3D:
+					self_rids.append((ch as CollisionObject3D).get_rid())
 			var p_start := wc + wn * 0.012
 			var p_end := wc + wn * 0.090
 			var q := PhysicsRayQueryParameters3D.create(p_start, p_end)
 			q.collision_mask = 1
+			q.exclude = self_rids
 			q.hit_back_faces = true
+			q.hit_from_inside = true
 			var hit := space.intersect_ray(q)
 			if not hit.is_empty():
 				occluded = true
@@ -477,19 +483,19 @@ func bake_reachability(use_physics_probe: bool = true) -> Dictionary:
 		# exterior corner trims, and flush side seams between adjacent parts!
 		if not occluded and space != null and has_pb:
 			var aabb_s := mesh.get_aabb().size if mesh != null else Vector3.ONE
-			var is_huge_floor := (aabb_s.y <= 0.25 and maxf(aabb_s.x, aabb_s.z) >= 2.0)
+			var is_huge_floor := (aabb_s.y <= 0.25 and minf(aabb_s.x, aabb_s.z) >= 1.5 and maxf(aabb_s.x, aabb_s.z) >= 2.0)
 			if not is_huge_floor:
-				var self_rids: Array[RID] = []
-				for ch in get_children():
-					if ch is CollisionObject3D:
-						self_rids.append((ch as CollisionObject3D).get_rid())
 				var eye_pts: Array[Vector3] = []
 				if absf(wn.y) >= 0.72:
 					# Mostly horizontal top/bottom (e.g. cone base, bin base, awning top, lounger underside):
-					# probe 4 compass directions + diagonals so covered tops/undersides are accurately caught!
+					# probe compass directions + diagonals so covered tops/undersides are accurately caught!
+					# For high overhead fascia/soffit undersides (wc.y >= 2.2), skip grazing side-only probes
+					# that sneak behind gutters along the house wall.
 					for dx in [-1.0, 0.0, 1.0]:
 						for dz in [-1.0, 0.0, 1.0]:
 							if dx == 0.0 and dz == 0.0:
+								continue
+							if wc.y >= 2.2 and wn.y <= -0.72 and dz == 0.0:
 								continue
 							var dv := Vector3(dx, 0.0, dz).normalized()
 							eye_pts.append(wc + dv * 2.0)
@@ -507,8 +513,9 @@ func bake_reachability(use_physics_probe: bool = true) -> Dictionary:
 						wc + hn * 1.8 - side * 1.6,
 						wc + hn * 2.6 + side * 3.0,
 						wc + hn * 2.6 - side * 3.0,
-						wc + hn * 0.65,
 					]
+					if wc.y < 2.2:
+						eye_pts.append(wc + hn * 0.65)
 				var any_visible := false
 				for ep_raw in eye_pts:
 					var ep := Vector3(
@@ -520,9 +527,11 @@ func bake_reachability(use_physics_probe: bool = true) -> Dictionary:
 					var d_e := to_e.length()
 					if d_e < 0.15 or d_e > 8.6:
 						continue
+					if wc.y >= 2.2 and wn.y <= -0.72 and Vector2(to_e.x, to_e.z).length() < 0.85:
+						continue
 					if wn.dot(to_e / d_e) <= 0.12:
 						continue
-					var lq := PhysicsRayQueryParameters3D.create(ep, wc + wn * 0.025)
+					var lq := PhysicsRayQueryParameters3D.create(ep, wc + wn * 0.004)
 					lq.collision_mask = 1
 					lq.exclude = self_rids
 					if space.intersect_ray(lq).is_empty():
@@ -537,6 +546,22 @@ func bake_reachability(use_physics_probe: bool = true) -> Dictionary:
 
 		reachable_faces += 1
 		_rasterize_tri_uv(reach_buf, res, uv0, uv1, uv2)
+		# Sub-triangle buried-end/corner trim for long boxes/copings/gutters/fascia:
+		# catches ends tucked inside perpendicular brick walls, pillars, or perpendicular copings
+		# while keeping every genuinely visible pixel along the strip!
+		if space != null and has_pb:
+			var aabb_t := mesh.get_aabb().size if mesh != null else Vector3.ONE
+			var is_floor_t := (aabb_t.y <= 0.25 and minf(aabb_t.x, aabb_t.z) >= 1.5 and maxf(aabb_t.x, aabb_t.z) >= 2.0)
+			if not is_floor_t:
+				var w0 := to_global(v0)
+				var w1 := to_global(v1)
+				var w2 := to_global(v2)
+				var max_e := maxf(w0.distance_to(w1), maxf(w1.distance_to(w2), w2.distance_to(w0)))
+				if max_e >= 0.45:
+					_trim_occluded_tri_strips(
+						reach_buf, res, w0, w1, w2, uv0, uv1, uv2, wn,
+						max_e, space, self_rids, pb_xmin, pb_xmax, pb_zmin, pb_zmax
+					)
 
 	var reach_count := 0
 	for i in range(total):
@@ -583,6 +608,121 @@ func bake_reachability(use_physics_probe: bool = true) -> Dictionary:
 	_cleaned_count = new_cleaned
 	_dirty_tex = true
 	return {"reachable": _total_reachable, "total": total, "excluded": excluded, "skipped_faces": skipped_faces}
+
+
+func _trim_occluded_tri_strips(
+	buf: PackedByteArray, res: int,
+	w0: Vector3, w1: Vector3, w2: Vector3,
+	uv0: Vector2, uv1: Vector2, uv2: Vector2,
+	wn: Vector3, max_e: float,
+	space: PhysicsDirectSpaceState3D, self_rids: Array[RID],
+	pb_xmin: float, pb_xmax: float, pb_zmin: float, pb_zmax: float
+) -> void:
+	var umin_x := clampi(int(floor(minf(uv0.x, minf(uv1.x, uv2.x)) * res)), 0, res - 1)
+	var umax_x := clampi(int(ceil(maxf(uv0.x, maxf(uv1.x, uv2.x)) * res)), 0, res - 1)
+	var umin_y := clampi(int(floor(minf(uv0.y, minf(uv1.y, uv2.y)) * res)), 0, res - 1)
+	var umax_y := clampi(int(ceil(maxf(uv0.y, maxf(uv1.y, uv2.y)) * res)), 0, res - 1)
+	var du := umax_x - umin_x + 1
+	var dv := umax_y - umin_y + 1
+	var d0 := uv1 - uv0
+	var d1 := uv2 - uv0
+	var denom := d0.x * d1.y - d1.x * d0.y
+	if absf(denom) < 1e-8 or (du <= 1 and dv <= 1):
+		return
+	# Pick the UV axis that spans the greater WORLD distance (critical for stretched box UV tiles
+	# where a 28m x 0.08m coping maps to du=80 x dv=102 pixels!).
+	var inv_d := 1.0 / denom
+	var dw_du := (w1 - w0) * (d1.y * inv_d) + (w2 - w0) * (-d0.y * inv_d)
+	var dw_dv := (w1 - w0) * (-d1.x * inv_d) + (w2 - w0) * (d0.x * inv_d)
+	var split_x := (dw_du.length() * float(du) >= dw_dv.length() * float(dv))
+	var span := du if split_x else dv
+	var n_seg := mini(span, clampi(int(ceil(max_e / 0.18)), 4, 64))
+	var hn := Vector3(wn.x, 0.0, wn.z)
+	hn = Vector3.FORWARD if hn.length_squared() < 0.01 else hn.normalized()
+	var side := wn.cross(Vector3.UP)
+	side = Vector3.RIGHT if side.length_squared() < 0.01 else side.normalized()
+	var b_min := umin_y if split_x else umin_x
+	var b_max := umax_y if split_x else umax_x
+	for k in range(n_seg):
+		var a0 := (umin_x if split_x else umin_y) + int(floor(float(k * span) / float(n_seg)))
+		var a1 := (umin_x if split_x else umin_y) + int(floor(float((k + 1) * span) / float(n_seg)))
+		if a1 <= a0:
+			a1 = a0 + 1
+		var mid_a := (float(a0) + float(a1)) * 0.5
+		var found := false
+		var wp := Vector3.ZERO
+		for s_i in range(3):
+			var mid_b := float(b_min) + float(b_max - b_min) * (0.5 if s_i == 0 else (0.22 if s_i == 1 else 0.78))
+			var uv := Vector2(mid_a / float(res), mid_b / float(res)) if split_x else Vector2(mid_b / float(res), mid_a / float(res))
+			var dp := uv - uv0
+			var bv := (dp.x * d1.y - d1.x * dp.y) / denom
+			var bw := (d0.x * dp.y - dp.x * d0.y) / denom
+			var bu := 1.0 - bv - bw
+			if bu >= -0.02 and bv >= -0.02 and bw >= -0.02:
+				wp = w0 * bu + w1 * bv + w2 * bw
+				found = true
+				break
+		if not found:
+			continue
+		var vis := false
+		var eps: Array[Vector3]
+		if absf(wn.y) >= 0.72:
+			if wp.y >= 2.2 and wn.y <= -0.72:
+				eps = [
+					wp + Vector3(0.0, 0.0, 2.2),
+					wp + Vector3(0.0, 0.0, 3.8),
+					wp + Vector3(1.5, 0.0, 2.2),
+					wp + Vector3(-1.5, 0.0, 2.2),
+				]
+			else:
+				eps = [
+					wp + Vector3(0.0, 0.0, 2.2),
+					wp + Vector3(0.0, 0.0, -2.2),
+					wp + Vector3(2.2, 0.0, 0.0),
+					wp + Vector3(-2.2, 0.0, 0.0),
+				]
+		else:
+			eps = [
+				wp + hn * 2.2,
+				wp + hn * 3.8,
+				wp + hn * 1.8 + side * 1.4,
+				wp + hn * 1.8 - side * 1.4,
+			]
+		for ep_raw in eps:
+			var ep := Vector3(
+				clampf(ep_raw.x, pb_xmin + 0.30, pb_xmax - 0.30),
+				1.55,
+				clampf(ep_raw.z, pb_zmin + 0.30, pb_zmax - 0.30)
+			)
+			var to_e := ep - wp
+			var d_e := to_e.length()
+			if d_e < 0.15 or d_e > 8.6:
+				continue
+			if wp.y >= 2.2 and wn.y <= -0.72 and Vector2(to_e.x, to_e.z).length() < 0.85:
+				continue
+			if wn.dot(to_e / d_e) <= 0.12:
+				continue
+			var lq := PhysicsRayQueryParameters3D.create(ep, wp + wn * 0.004)
+			lq.collision_mask = 1
+			lq.exclude = self_rids
+			if space.intersect_ray(lq).is_empty():
+				vis = true
+				break
+		if not vis:
+			var px0 := a0 if split_x else umin_x
+			var px1 := mini(a1, umax_x + 1) if split_x else (umax_x + 1)
+			var py0 := umin_y if split_x else a0
+			var py1 := (umax_y + 1) if split_x else mini(a1, umax_y + 1)
+			for py in range(py0, py1):
+				var row := py * res
+				for px in range(px0, px1):
+					var uv := Vector2((float(px) + 0.5) / float(res), (float(py) + 0.5) / float(res))
+					var dp := uv - uv0
+					var bv := (dp.x * d1.y - d1.x * dp.y) / denom
+					var bw := (d0.x * dp.y - dp.x * d0.y) / denom
+					var bu := 1.0 - bv - bw
+					if bu >= -0.02 and bv >= -0.02 and bw >= -0.02:
+						buf[row + px] = 0
 
 
 static func _rasterize_tri_uv(buf: PackedByteArray, res: int, uv0: Vector2, uv1: Vector2, uv2: Vector2) -> void:
