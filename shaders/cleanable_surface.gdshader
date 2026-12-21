@@ -11,7 +11,7 @@ uniform vec4 grime_accent : source_color = vec4(0.14, 0.17, 0.10, 1.0);
 uniform float clean_roughness : hint_range(0.0, 1.0) = 0.35;
 uniform float dirt_roughness : hint_range(0.0, 1.0) = 0.92;
 uniform float uv_scale = 1.0;
-uniform int surface_style = 0; // 0: Plain, 1: Tile, 2: Brick, 3: Wood, 4: Stone, 5: Metal, 6: Foliage, 7: Siding, 8: Grate, 9: Soil, 10: Shingles, 11: PoolTile
+uniform int surface_style = 0; // 0: Plain, 1: Tile, 2: Brick, 3: Wood, 4: Stone, 5: Metal, 6: Foliage, 7: Siding, 8: Grate, 9: Soil, 10: Shingles, 11: PoolTile, 12: Carpet
 uniform float flash_amount : hint_range(0.0, 1.0) = 0.0;
 
 varying vec3 v_world_pos;
@@ -73,26 +73,44 @@ vec3 compute_surface_detail(vec2 w_uv, vec3 base_col) {
 		float pebbles = smoothstep(0.72, 0.86, noise(scaled * 18.0));
 		vec3 col = base_col * (0.72 + 0.42 * (n1 * 0.6 + n2 * 0.4));
 		return mix(col, col * 1.38 + vec3(0.04, 0.03, 0.01), pebbles * 0.5);
+	} else if (surface_style == 12) {
+		// Plush woven carpet fibers with crisp decorative border frame & subtle pile variation
+		float weave_x = 0.5 + 0.5 * sin(scaled.x * 95.0);
+		float weave_y = 0.5 + 0.5 * sin(scaled.y * 95.0);
+		float pile = noise(scaled * 22.0) * 0.6 + noise(scaled * 58.0) * 0.4;
+		float tufted = mix(0.82, 1.14, pile * 0.72 + (weave_x * weave_y) * 0.28);
+		return base_col * tufted;
 	}
 	return base_col;
 }
 
 void fragment() {
-	vec3 mask_rgb = texture(mask_tex, UV).rgb;
-	float clean_mask = mask_rgb.r;
-	float sludge = mask_rgb.g;
-	float foam = mask_rgb.b;
+	vec4 mask_rgba = texture(mask_tex, UV);
+	float clean_mask = mask_rgba.r;
+	float sludge = mask_rgba.g;
+	float foam = mask_rgba.b;
+	float wet = clamp(mask_rgba.a, 0.0, 1.0); // Evaporating dampness (NOT grime!)
 	vec2 w_uv = get_world_uv(v_world_pos, v_world_normal);
 
 	float grime_pattern = noise(w_uv * 2.8) * 0.62 + noise(w_uv * 8.5) * 0.38;
 	vec3 dirty_albedo = mix(dirt_color.rgb, grime_accent.rgb, smoothstep(0.32, 0.78, grime_pattern));
+	if (surface_style == 12) {
+		// Filthy carpet: matted mud stains + scattered junk/crumb/lint flecks!
+		float lint = smoothstep(0.76, 0.88, noise(w_uv * 26.0));
+		float crumbs = smoothstep(0.82, 0.92, noise(w_uv * 42.0 + vec2(4.1, 7.3)));
+		dirty_albedo = mix(dirty_albedo, vec3(0.56, 0.52, 0.46), lint * 0.45);
+		dirty_albedo = mix(dirty_albedo, vec3(0.14, 0.11, 0.08), crumbs * 0.68);
+	}
 	vec3 sludge_albedo = dirt_color.rgb * vec3(0.46, 0.40, 0.30);
 	dirty_albedo = mix(dirty_albedo, sludge_albedo, clamp(sludge * 1.15, 0.0, 1.0));
 	vec3 detailed_clean = compute_surface_detail(w_uv, clean_color.rgb);
 
 	float wet_edge = smoothstep(0.15, 0.55, clean_mask) * (1.0 - smoothstep(0.55, 0.95, clean_mask));
 	vec3 base_albedo = mix(dirty_albedo, detailed_clean, clean_mask);
-	base_albedo = mix(base_albedo, detailed_clean * 0.76, wet_edge * 0.45);
+	// Realistic damp-to-evaporation darkening (carpet holds deeper dampness than hard stone!)
+	float damp_darken = surface_style == 12 ? 0.64 : 0.74;
+	base_albedo *= mix(1.0, damp_darken, wet);
+	base_albedo = mix(base_albedo, detailed_clean * 0.78, wet_edge * 0.32);
 
 	float bubble = smoothstep(0.28, 0.78, noise(w_uv * 26.0) * 0.65 + noise(w_uv * 54.0) * 0.35);
 	vec3 foam_col = mix(vec3(0.84, 0.92, 0.98), vec3(1.0, 1.0, 1.0), bubble);
@@ -110,12 +128,18 @@ void fragment() {
 	} else if (surface_style == 11) {
 		mat_rough = 0.14;
 		METALLIC = 0.0;
+	} else if (surface_style == 12) {
+		mat_rough = 0.96; // Soft matte dry carpet
+		METALLIC = 0.0;
 	} else {
 		METALLIC = 0.0;
 	}
 	float effective_dirt_rough = mix(dirt_roughness, 0.38, clamp(sludge, 0.0, 1.0));
-	ROUGHNESS = mix(effective_dirt_rough, mat_rough, clean_mask);
-	SPECULAR = mix(mix(0.15, 0.62, sludge), (surface_style == 11 ? 0.82 : 0.55), clean_mask);
+	float dry_rough = mix(effective_dirt_rough, mat_rough, clean_mask);
+	float wet_rough = surface_style == 12 ? 0.52 : 0.14;
+	ROUGHNESS = mix(dry_rough, wet_rough, wet);
+	float dry_spec = mix(mix(0.15, 0.62, sludge), (surface_style == 11 ? 0.82 : (surface_style == 12 ? 0.08 : 0.55)), clean_mask);
+	SPECULAR = mix(dry_spec, (surface_style == 12 ? 0.38 : 0.88), wet);
 
 	if (use_detail_tex > 0.5) {
 		NORMAL_MAP = texture(detail_normal, w_uv * uv_scale * 0.55).rgb;

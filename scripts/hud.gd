@@ -38,6 +38,7 @@ var _vision_button: Button
 var _vision_swap_button: Button
 var _vision_color_button: Button
 var _bot_button: Button
+var _bot_queue_label: Label
 var _vignette_rect: ColorRect
 var _vignette_mat: ShaderMaterial
 var _vision_mode: int = 0 # 0: Off, 1: Soft Thermal, 2: Wireframe
@@ -74,6 +75,7 @@ func _ready() -> void:
 		_player.fan_orientation_changed.connect(_on_fan_changed)
 		_player.target_changed.connect(_on_target_changed)
 		_player.tool_changed.connect(_on_tool_changed)
+		_player.bot_status_changed.connect(_on_bot_status_changed)
 
 	spray_button.button_down.connect(func(): if _player: _player.set_spraying(true))
 	spray_button.button_up.connect(func(): if _player: _player.set_spraying(false))
@@ -257,6 +259,21 @@ func _setup_extra_hud() -> void:
 	top_safe.add_child(_bot_button)
 	_update_bot_button()
 
+	# Live Bot target & upcoming queue banner (shown while Auto-Clean Bot is active)
+	_bot_queue_label = Label.new()
+	_bot_queue_label.name = "BotQueueLabel"
+	_bot_queue_label.offset_left = 10.0
+	_bot_queue_label.offset_top = 50.0
+	_bot_queue_label.offset_right = 680.0
+	_bot_queue_label.offset_bottom = 86.0
+	_bot_queue_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_bot_queue_label.add_theme_font_size_override("font_size", 14)
+	_bot_queue_label.add_theme_color_override("font_color", Color(0.62, 0.96, 0.76))
+	_bot_queue_label.add_theme_color_override("font_shadow_color", Color(0.0, 0.0, 0.0, 0.78))
+	_bot_queue_label.add_theme_constant_override("shadow_offset_y", 1)
+	_bot_queue_label.visible = false
+	top_safe.add_child(_bot_queue_label)
+
 	# Tool selector bar centered along bottom edge (Washer / Bucket / Soap / Mop)
 	var tool_bar := HBoxContainer.new()
 	tool_bar.name = "ToolBar"
@@ -391,6 +408,18 @@ func _update_bot_button() -> void:
 	var on := bool(gs.bot_active)
 	_bot_button.text = "Bot: ON (T)" if on else "Bot: Off (T)"
 	_bot_button.modulate = Color(0.55, 0.96, 0.68) if on else Color(1.0, 1.0, 1.0)
+	if _bot_queue_label and not on:
+		_bot_queue_label.visible = false
+
+
+func _on_bot_status_changed(current_name: String, cur_ratio: float, next_list: String) -> void:
+	if _bot_queue_label == null:
+		return
+	if next_list != "":
+		_bot_queue_label.text = "BOT: %s (%.0f%%)   •   Next: %s" % [current_name, cur_ratio * 100.0, next_list]
+	else:
+		_bot_queue_label.text = "BOT: %s (%.0f%%)" % [current_name, cur_ratio * 100.0]
+	_bot_queue_label.visible = true
 
 
 func refresh_tool_bar() -> void:

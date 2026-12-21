@@ -511,27 +511,31 @@ func _build_office_courtyard(player_node: Node3D) -> void:
 	_add_part(self, "Office Canopy", Vector3(0, 3.22, fz + 0.95), Vector3(6.2, 0.16, 1.85), METAL, 5, 3, 80, 0.02)
 	_add_part(self, "Office Gutter", Vector3(0, 3.24, fz + 1.86), Vector3(6.3, 0.12, 0.14), METAL_LIGHT, 5, 3, 56, 0.015)
 
-	# Grimy Glass Curtain Walls & Entry Doors
-	_add_part(self, "Lobby Glass Door L", Vector3(-1.05, 1.55, fz + 0.10), Vector3(2.0, 3.0, 0.02), GLASS_CLEAN, 0, 1, 96, 0.0, 4, 0.02, [], [], true)
-	_add_part(self, "Lobby Glass Door R", Vector3(1.05, 1.55, fz + 0.04), Vector3(2.0, 3.0, 0.02), GLASS_CLEAN, 0, 1, 96, 0.0, 4, 0.02, [], [], true)
+	# Grimy Glass Curtain Walls & Wide Walkable Open Lobby Doorway!
 	_add_part(self, "Office Glass Wing L", Vector3(-4.2, 1.65, fz + 0.04), Vector3(2.3, 3.1, 0.02), GLASS_CLEAN, 0, 1, 80, 0.0, 4, 0.02, [], [], true)
 	_add_part(self, "Office Glass Wing R", Vector3(4.2, 1.65, fz + 0.04), Vector3(2.3, 3.1, 0.02), GLASS_CLEAN, 0, 1, 80, 0.0, 4, 0.02, [], [], true)
-	_add_part(self, "Door Mullion Center", Vector3(0, 1.55, fz + 0.12), Vector3(0.10, 3.1, 0.14), METAL, 5, 3, 32, 0.01)
-	_add_part(self, "Door Handle L", Vector3(-0.18, 1.15, fz + 0.18), Vector3(0.05, 0.55, 0.08), METAL_LIGHT, 5, 3, 24, 0.008)
-	_add_part(self, "Door Handle R", Vector3(0.18, 1.15, fz + 0.18), Vector3(0.05, 0.55, 0.08), METAL_LIGHT, 5, 3, 24, 0.008)
+	_add_part(self, "Door Trim L", Vector3(-1.35, 1.55, fz + 0.12), Vector3(0.12, 3.1, 0.18), METAL, 5, 3, 32, 0.01)
+	_add_part(self, "Door Trim R", Vector3(1.35, 1.55, fz + 0.12), Vector3(0.12, 3.1, 0.18), METAL, 5, 3, 32, 0.01)
 
-	# Visible Warm Corporate Lobby Interior
+	# Visible & Walkable Warm Corporate Lobby Interior with Filthy Color-Changing Carpets!
 	var lob := Node3D.new()
 	lob.name = "OfficeLobby"
 	add_child(lob)
-	_add_decor_box(lob, Vector3(0, 0.02, -6.2), Vector3(12.6, 0.04, 4.4), Color(0.84, 0.82, 0.78), 0.25)
+	_add_decor_box(lob, Vector3(0, 0.015, -6.2), Vector3(12.6, 0.03, 4.4), Color(0.84, 0.82, 0.78), 0.25)
 	_add_decor_box(lob, Vector3(0, 2.0, -8.3), Vector3(12.6, 4.0, 0.2), Color(0.88, 0.86, 0.82), 0.85)
+	_add_decor_box(lob, Vector3(-6.2, 2.0, -6.2), Vector3(0.2, 4.0, 4.4), Color(0.86, 0.84, 0.80), 0.85)
+	_add_decor_box(lob, Vector3(6.2, 2.0, -6.2), Vector3(0.2, 4.0, 4.4), Color(0.86, 0.84, 0.80), 0.85)
 	_add_decor_box(lob, Vector3(0, 3.7, -6.2), Vector3(12.6, 0.2, 4.4), Color(0.95, 0.94, 0.92), 0.9)
-	_add_decor_box(lob, Vector3(0, 0.55, -6.6), Vector3(3.4, 1.05, 0.85), Color(0.54, 0.36, 0.22), 0.35)
-	_add_decor_box(lob, Vector3(0, 1.10, -6.6), Vector3(3.55, 0.08, 0.95), Color(0.92, 0.90, 0.86), 0.2)
+	# Filthy carpets inside the lobby that transform into vibrant royal blue / slate teal!
+	_add_part(lob, "Lobby Entry Runner Carpet", Vector3(0, 0.04, -4.6), Vector3(2.3, 0.03, 2.2), Color(0.14, 0.34, 0.62), 12, 1, 96)
+	_add_part(lob, "Lobby Lounge Carpet L", Vector3(-3.8, 0.04, -5.8), Vector3(3.2, 0.03, 2.6), Color(0.18, 0.42, 0.56), 12, 1, 96)
+	_add_part(lob, "Lobby Lounge Carpet R", Vector3(3.8, 0.04, -5.8), Vector3(3.2, 0.03, 2.6), Color(0.18, 0.42, 0.56), 12, 1, 96)
+	_add_part(self, "Entry Welcome Mat", Vector3(0, 0.035, fz + 0.55), Vector3(2.2, 0.025, 0.95), Color(0.42, 0.22, 0.16), 12, 1, 64)
+	_add_decor_box(lob, Vector3(0, 0.55, -7.2), Vector3(3.4, 1.05, 0.85), Color(0.54, 0.36, 0.22), 0.35)
+	_add_decor_box(lob, Vector3(0, 1.10, -7.2), Vector3(3.55, 0.08, 0.95), Color(0.92, 0.90, 0.86), 0.2)
 	_add_decor_box(lob, Vector3(0, 2.35, -8.15), Vector3(3.2, 0.75, 0.08), accent_col, 0.3, 0.4, accent_col, 0.6)
-	_add_decor_box(lob, Vector3(-4.0, 0.42, -6.4), Vector3(2.2, 0.55, 0.9), accent_col, 0.85)
-	_add_decor_box(lob, Vector3(4.0, 0.42, -6.4), Vector3(2.2, 0.55, 0.9), accent_col, 0.85)
+	_add_decor_box(lob, Vector3(-4.0, 0.42, -7.4), Vector3(2.2, 0.55, 0.9), accent_col, 0.85)
+	_add_decor_box(lob, Vector3(4.0, 0.42, -7.4), Vector3(2.2, 0.55, 0.9), accent_col, 0.85)
 	_add_omni(lob, Vector3(0, 2.9, -5.8), Color(1.0, 0.90, 0.74), 2.8, 10.5)
 	_add_omni(lob, Vector3(-3.8, 2.8, -5.8), Color(1.0, 0.88, 0.70), 1.8, 7.5)
 	_add_omni(lob, Vector3(3.8, 2.8, -5.8), Color(1.0, 0.88, 0.70), 1.8, 7.5)
@@ -609,7 +613,7 @@ func _build_office_courtyard(player_node: Node3D) -> void:
 	if player_node:
 		player_node.position = Vector3(0.0, 0.95, minf(south_z - 2.0, 7.6))
 		player_node.rotation.y = 0.0
-	_add_boundary_and_horizon(hw, -4.0, south_z, "office_courtyard")
+	_add_boundary_and_horizon(hw, -8.1, south_z, "office_courtyard")
 
 
 # ─── Theme 2: Enclosed City Service Alley (Cones & Barricades!) ───────────────
@@ -759,20 +763,26 @@ func _build_restaurant_exterior(player_node: Node3D) -> void:
 	_spawn_downspout(self, 6.7, fz + 0.25, 3.55)
 	_spawn_drain_strip(self, Vector3(0, 0.025, fz + 1.15), 6.0, 4, false)
 
-	# Grimy Storefront Windows & Double Glass Entry Door
+	# Grimy Storefront Windows & Wide Walkable Bistro Doorway
 	_add_part(self, "Bistro Window L", Vector3(-3.9, 1.78, fz + 0.06), Vector3(3.6, 1.56, 0.02), GLASS_CLEAN, 0, 1, 96, 0.0, 4, 0.02, [], [], true)
 	_add_part(self, "Bistro Window R", Vector3(3.9, 1.78, fz + 0.06), Vector3(3.6, 1.56, 0.02), GLASS_CLEAN, 0, 1, 96, 0.0, 4, 0.02, [], [], true)
-	_add_part(self, "Bistro Door Glass L", Vector3(-0.52, 1.25, fz + 0.08), Vector3(0.96, 2.38, 0.02), GLASS_CLEAN, 0, 1, 80, 0.0, 4, 0.02, [], [], true)
-	_add_part(self, "Bistro Door Glass R", Vector3(0.52, 1.25, fz + 0.04), Vector3(0.96, 2.38, 0.02), GLASS_CLEAN, 0, 1, 80, 0.0, 4, 0.02, [], [], true)
-	_add_part(self, "Bistro Door Bar", Vector3(0, 1.25, fz + 0.12), Vector3(0.08, 2.42, 0.10), WOOD_DARK, 3, 3, 32, 0.01)
+	_add_part(self, "Bistro Door Trim L", Vector3(-1.05, 1.25, fz + 0.12), Vector3(0.10, 2.42, 0.14), WOOD_DARK, 3, 3, 32, 0.01)
+	_add_part(self, "Bistro Door Trim R", Vector3(1.05, 1.25, fz + 0.12), Vector3(0.10, 2.42, 0.14), WOOD_DARK, 3, 3, 32, 0.01)
 
-	# Warm Cozy Bistro Interior (visible through washed glass!)
+	# Walkable Warm Cozy Bistro Interior with Filthy Color-Changing Carpets!
 	var bi := Node3D.new()
 	bi.name = "BistroInterior"
 	add_child(bi)
-	_add_decor_box(bi, Vector3(0, 0.02, -5.4), Vector3(13.2, 0.04, 4.4), Color(0.46, 0.28, 0.16), 0.45)
+	_add_decor_box(bi, Vector3(0, 0.015, -5.4), Vector3(13.2, 0.03, 4.4), Color(0.46, 0.28, 0.16), 0.45)
 	_add_decor_box(bi, Vector3(0, 1.85, -7.5), Vector3(13.2, 3.7, 0.2), Color(0.84, 0.72, 0.56), 0.88)
+	_add_decor_box(bi, Vector3(-6.5, 1.85, -5.4), Vector3(0.2, 3.7, 4.4), Color(0.82, 0.70, 0.54), 0.88)
+	_add_decor_box(bi, Vector3(6.5, 1.85, -5.4), Vector3(0.2, 3.7, 4.4), Color(0.82, 0.70, 0.54), 0.88)
 	_add_decor_box(bi, Vector3(0, 3.55, -5.4), Vector3(13.2, 0.2, 4.4), Color(0.32, 0.24, 0.18), 0.9)
+	# Filthy carpets inside the Bistro that wash clean to rich burgundy wine & warm terracotta!
+	_add_part(bi, "Bistro Entry Carpet", Vector3(0, 0.04, -4.4), Vector3(2.2, 0.03, 2.4), Color(0.58, 0.14, 0.20), 12, 1, 96)
+	_add_part(bi, "Bistro Dining Carpet L", Vector3(-3.4, 0.04, -5.3), Vector3(3.2, 0.03, 2.4), Color(0.66, 0.22, 0.18), 12, 1, 96)
+	_add_part(bi, "Bistro Dining Carpet R", Vector3(3.4, 0.04, -5.3), Vector3(3.2, 0.03, 2.4), Color(0.66, 0.22, 0.18), 12, 1, 96)
+	_add_part(self, "Bistro Welcome Mat", Vector3(0, 0.035, fz + 0.55), Vector3(1.9, 0.025, 0.85), Color(0.36, 0.22, 0.14), 12, 1, 64)
 	# Counter & glowing hanging Edison pendants
 	_add_decor_box(bi, Vector3(0, 0.55, -6.5), Vector3(4.6, 1.05, 0.82), Color(0.38, 0.22, 0.14), 0.45)
 	_add_decor_box(bi, Vector3(0, 2.0, -7.35), Vector3(3.4, 1.15, 0.06), Color(0.14, 0.17, 0.16), 0.9)
@@ -826,7 +836,7 @@ func _build_restaurant_exterior(player_node: Node3D) -> void:
 	if player_node:
 		player_node.position = Vector3(0.0, 0.95, 5.9)
 		player_node.rotation.y = 0.0
-	_add_boundary_and_horizon(hw, fz, south_z, "restaurant_exterior")
+	_add_boundary_and_horizon(hw, fz - 4.0, south_z, "restaurant_exterior")
 
 
 # ─── Theme 4: Procedural Backyard Estate (with Pools & Jacuzzis!) ─────────────
@@ -850,17 +860,24 @@ func _build_procedural_backyard(player_node: Node3D) -> void:
 	_add_part(self, "House Header", Vector3(0, 2.82, -3.0), Vector3(4.8, 0.96, 0.30), siding, 7, 1, 72)
 	_add_part(self, "Roof Fascia", Vector3(0, 3.28, -2.2), Vector3(fw + 0.5, 0.22, 0.12), STONE_LIGHT, 3, 3, 96, 0.015)
 	_add_part(self, "Rain Gutter", Vector3(0, 3.14, -2.08), Vector3(fw + 0.4, 0.12, 0.14), METAL_LIGHT, 5, 3, 96, 0.015)
-	_add_part(self, "Glass Door L", Vector3(-1.14, 1.18, -2.93), Vector3(2.2, 2.3, 0.02), GLASS_CLEAN, 0, 1, 96, 0.0, 4, 0.02, [], [], true)
-	_add_part(self, "Glass Door R", Vector3(1.14, 1.18, -3.00), Vector3(2.2, 2.3, 0.02), GLASS_CLEAN, 0, 1, 96, 0.0, 4, 0.02, [], [], true)
+	_add_part(self, "Glass Door L", Vector3(-2.05, 1.18, -2.93), Vector3(1.15, 2.3, 0.02), GLASS_CLEAN, 0, 1, 96, 0.0, 4, 0.02, [], [], true)
+	_add_part(self, "Glass Door R", Vector3(2.05, 1.18, -2.93), Vector3(1.15, 2.3, 0.02), GLASS_CLEAN, 0, 1, 96, 0.0, 4, 0.02, [], [], true)
 	_spawn_downspout(self, -6.5, -2.75, 3.2)
 	_spawn_downspout(self, 6.5, -2.75, 3.2)
 	_spawn_drain_strip(self, Vector3(0, 0.025, -2.22), 5.6, 4, false)
 
 	var hi := Node3D.new()
+	hi.name = "HouseInterior"
 	add_child(hi)
-	_add_decor_box(hi, Vector3(0, 0.02, -5.0), Vector3(12, 0.04, 4.0), Color(0.56, 0.36, 0.22), 0.45)
+	_add_decor_box(hi, Vector3(0, 0.015, -5.0), Vector3(12, 0.03, 4.0), Color(0.56, 0.36, 0.22), 0.45)
 	_add_decor_box(hi, Vector3(0, 1.7, -7.0), Vector3(12, 3.4, 0.2), Color(0.92, 0.88, 0.78), 0.9)
-	_add_decor_box(hi, Vector3(0, 0.48, -5.8), Vector3(2.8, 0.72, 0.9), Color(0.30, 0.48, 0.56), 0.88)
+	_add_decor_box(hi, Vector3(-5.9, 1.7, -5.0), Vector3(0.2, 3.4, 4.0), Color(0.90, 0.86, 0.76), 0.9)
+	_add_decor_box(hi, Vector3(5.9, 1.7, -5.0), Vector3(0.2, 3.4, 4.0), Color(0.90, 0.86, 0.76), 0.9)
+	_add_decor_box(hi, Vector3(0, 3.3, -5.0), Vector3(12, 0.2, 4.0), Color(0.96, 0.95, 0.92), 0.9)
+	# Filthy Living Room Carpet & Entry Rug that transform from muddy grime to bright teal/sage!
+	_add_part(hi, "Living Room Carpet", Vector3(0, 0.04, -4.6), Vector3(4.2, 0.03, 2.5), Color(0.18, 0.56, 0.54), 12, 1, 112)
+	_add_part(self, "Patio Entry Rug", Vector3(0, 0.035, -2.4), Vector3(2.2, 0.025, 0.9), Color(0.72, 0.44, 0.24), 12, 1, 64)
+	_add_decor_box(hi, Vector3(0, 0.48, -6.2), Vector3(2.8, 0.72, 0.9), Color(0.30, 0.48, 0.56), 0.88)
 	_add_omni(hi, Vector3(0, 2.5, -4.8), Color(1.0, 0.84, 0.56), 2.5, 8.5)
 
 	for sx in [-hw, hw]:
@@ -903,4 +920,4 @@ func _build_procedural_backyard(player_node: Node3D) -> void:
 	if player_node:
 		player_node.position = Vector3(0.0, 0.95, minf(south_z - 2.0, 9.2))
 		player_node.rotation.y = 0.0
-	_add_boundary_and_horizon(hw, -3.0, south_z, "backyard")
+	_add_boundary_and_horizon(hw, -6.9, south_z, "backyard")

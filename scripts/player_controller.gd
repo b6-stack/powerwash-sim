@@ -10,6 +10,7 @@ signal nozzle_changed(nozzle_name: String, index: int)
 signal fan_orientation_changed(is_vertical: bool)
 signal tool_changed(tool_name: String, tool_idx: int)
 signal target_changed(surface_name: String, ratio: float, in_range: bool)
+signal bot_status_changed(current_name: String, cur_ratio: float, next_list: String)
 
 enum ToolType { WASHER = 0, BUCKET = 1, FOAM = 2, MOP = 3 }
 
@@ -76,6 +77,9 @@ var _bot_stall_t: float = 0.0
 var _bot_last_ratio: float = 0.0
 var _bot_skip: Dictionary = {} # instance_id -> remaining cooldown seconds
 var _bot_sweep_t: float = 0.0
+var _bot_queue: Array[CleanableSurface] = []
+var _bot_orbit_angle: float = 0.0
+var _bot_hud_t: float = 0.0
 
 # Dynamic spray VFX nodes
 var _jet_mesh_inst: MeshInstance3D
@@ -1000,8 +1004,9 @@ func _perform_mop_casts() -> void:
 
 
 func _step_bot(delta: float) -> void:
-	## Autonomous demo bot: hunts actual remaining dirty pixels via real physics/raycasts.
-	## Never locks or clips the host cursor.
+	## Object-focused orbiting demo bot: builds a prioritized list of dirty objects,
+	## focuses on one at a time, smoothly circles around it to clean front/sides/back,
+	## and reports its live queue to the HUD! Never locks or clips the host cursor.
 	var speed_mult := 1.0
 	if has_node("/root/GameState"):
 		speed_mult = float(get_node("/root/GameState").bot_speed)
@@ -1016,17 +1021,24 @@ func _step_bot(delta: float) -> void:
 
 	_bot_retarget_t -= delta
 	_bot_sweep_t += delta
+	_bot_hud_t -= delta
 
 	var need_new := (_bot_target == null or not is_instance_valid(_bot_target) or _bot_target.is_completed)
 	if need_new or _bot_retarget_t <= 0.0:
 		if need_new:
-			_bot_target = _find_bot_target()
+			_rebuild_bot_queue()
+			_bot_target = _pop_next_bot_target()
 			_bot_stall_t = 0.0
 			_bot_last_ratio = _bot_target.get_clean_ratio() if _bot_target != null else 0.0
+			if _bot_target != null:
+				var info := _bot_target.get_world_bounds_info()
+				var c: Vector3 = info["center"]
+				_bot_orbit_angle = atan2(global_position.z - c.z, global_position.x - c.x)
 		if _bot_target != null:
 			_bot_target_pos = _bot_target.get_dirty_world_point(camera.global_position if camera else global_position)
-			_bot_retarget_t = 0.55
+			_bot_retarget_t = 0.50
 		else:
+			bot_status_changed.emit("All Clean!", 1.0, "")
 			set_spraying(false)
 			velocity.x = 0.0
 			velocity.z = 0.0
@@ -1034,53 +1046,86 @@ func _step_bot(delta: float) -> void:
 			return
 
 	var cur_ratio := _bot_target.get_clean_ratio()
-	if cur_ratio > _bot_last_ratio + 0.004:
+	if _bot_hud_t <= 0.0:
+		_bot_hud_t = 0.25
+		var next_names := []
+		for q in _bot_queue:
+			if is_instance_valid(q) and not q.is_completed and q != _bot_target:
+				next_names.append(q.surface_title)
+				if next_names.size() >= 3:
+					break
+		bot_status_changed.emit(_bot_target.surface_title, cur_ratio, ", ".join(next_names))
+
+	if cur_ratio > _bot_last_ratio + 0.005:
 		_bot_last_ratio = cur_ratio
 		_bot_stall_t = 0.0
 	else:
 		_bot_stall_t += delta
-		if _bot_stall_t >= 9.0:
-			_bot_skip[_bot_target.get_instance_id()] = 12.0
+		if _bot_stall_t >= 11.0:
+			_bot_skip[_bot_target.get_instance_id()] = 14.0
 			_bot_target = null
 			_bot_stall_t = 0.0
 			set_spraying(false)
 			return
 
+	# Deliberate tool & nozzle switching: wide fan for bulk grime -> medium -> narrow for finishing specks
 	if _tool_idx != ToolType.WASHER:
 		select_tool(ToolType.WASHER)
-	var desired_nozzle := 3 if cur_ratio < 0.72 else (2 if cur_ratio < 0.90 else 1)
+	var desired_nozzle := 3 if cur_ratio < 0.70 else (2 if cur_ratio < 0.88 else 1)
 	if _nozzle_idx != desired_nozzle:
 		_nozzle_idx = desired_nozzle
 		_apply_nozzle_visuals()
 
 	var eye := camera.global_position if camera else (global_position + Vector3(0, 1.55, 0))
-	var sweep_off := Vector3(sin(_bot_sweep_t * 3.1) * 0.22, cos(_bot_sweep_t * 2.2) * 0.12, 0.0)
-	var to_tgt := (_bot_target_pos + sweep_off) - eye
+	var binfo := _bot_target.get_world_bounds_info()
+	var obj_center: Vector3 = binfo["center"]
+	var obj_rad: float = float(binfo["radius"])
+	var is_huge_surface: bool = obj_rad > 4.5
+
+	# Aim directly at the actual dirty patch with a gentle human-like horizontal sweep
+	var sweep_off := Vector3(sin(_bot_sweep_t * 2.8) * 0.18, cos(_bot_sweep_t * 1.9) * 0.10, 0.0)
+	var aim_pt := _bot_target_pos + sweep_off
+	var to_tgt := aim_pt - eye
 	var dist := to_tgt.length()
 	var horiz := Vector2(to_tgt.x, to_tgt.z).length()
 	var target_yaw := atan2(-to_tgt.x, -to_tgt.z)
 	var target_pitch := clampf(atan2(to_tgt.y, maxf(0.05, horiz)), -1.18, 1.08)
 
-	var turn_rate := 4.8 * speed_mult
+	var turn_rate := 5.2 * speed_mult
 	_yaw = lerp_angle(_yaw, target_yaw, minf(1.0, delta * turn_rate))
 	_pitch = lerpf(_pitch, target_pitch, minf(1.0, delta * turn_rate))
 	rotation.y = _yaw
 	if camera:
 		camera.rotation.x = _pitch
 
-	var ideal_dist := 3.2 if desired_nozzle == 3 else (2.5 if desired_nozzle == 2 else 2.0)
+	# Movement: orbit smoothly around compact objects to hit all sides; walk along huge walls/floors!
 	var move_vec := Vector3.ZERO
-	var flat_to := Vector3(to_tgt.x, 0.0, to_tgt.z)
-	if flat_to.length_squared() > 0.01:
-		var fwd_dir := flat_to.normalized()
-		if _bot_strafe_t > 0.0:
-			_bot_strafe_t -= delta
-			var side_dir := Vector3(-fwd_dir.z, 0.0, fwd_dir.x) * _bot_strafe_dir
-			move_vec = (side_dir + fwd_dir * 0.35).normalized()
-		elif horiz > ideal_dist + 0.65:
-			move_vec = fwd_dir
-		elif horiz < ideal_dist - 0.95 and horiz > 0.2:
-			move_vec = -fwd_dir * 0.5
+	if _bot_strafe_t > 0.0:
+		_bot_strafe_t -= delta
+		var flat := Vector3(to_tgt.x, 0.0, to_tgt.z)
+		var fdir := flat.normalized() if flat.length_squared() > 0.01 else Vector3.FORWARD
+		var sdir := Vector3(-fdir.z, 0.0, fdir.x) * _bot_strafe_dir
+		move_vec = (sdir + fdir * 0.25).normalized()
+	elif not is_huge_surface:
+		var orbit_r := clampf(obj_rad + 1.85, 2.2, 4.4)
+		# Gently advance around the focused object so front, sides, and back get washed cleanly!
+		_bot_orbit_angle += delta * 0.42 * speed_mult * _bot_strafe_dir
+		var goal := Vector3(obj_center.x + cos(_bot_orbit_angle) * orbit_r, global_position.y, obj_center.z + sin(_bot_orbit_angle) * orbit_r)
+		var to_goal := Vector3(goal.x - global_position.x, 0.0, goal.z - global_position.z)
+		if to_goal.length() > 0.35:
+			move_vec = to_goal.normalized()
+	else:
+		var ideal_dist := 3.4 if desired_nozzle == 3 else (2.5 if desired_nozzle == 2 else 2.0)
+		var flat_to := Vector3(to_tgt.x, 0.0, to_tgt.z)
+		if flat_to.length_squared() > 0.01:
+			var fwd_dir := flat_to.normalized()
+			if horiz > ideal_dist + 0.6:
+				move_vec = fwd_dir
+			elif horiz < ideal_dist - 0.85 and horiz > 0.2:
+				move_vec = -fwd_dir * 0.5
+			else:
+				# Lateral sweep along wide walls/floors
+				move_vec = Vector3(-fwd_dir.z, 0.0, fwd_dir.x) * 0.45 * sin(_bot_sweep_t * 0.65)
 
 	velocity.x = move_vec.x * move_speed * speed_mult
 	velocity.z = move_vec.z * move_speed * speed_mult
@@ -1093,8 +1138,8 @@ func _step_bot(delta: float) -> void:
 	if move_vec.length_squared() > 0.1:
 		if global_position.distance_squared_to(_bot_last_pos) < 0.0004:
 			_bot_stuck_t += delta
-			if _bot_stuck_t > 0.75:
-				_bot_strafe_t = 0.85
+			if _bot_stuck_t > 0.70:
+				_bot_strafe_t = 0.75
 				_bot_strafe_dir = -_bot_strafe_dir
 				_bot_stuck_t = 0.0
 		else:
@@ -1106,7 +1151,7 @@ func _step_bot(delta: float) -> void:
 	var cam_fwd := -camera.global_transform.basis.z if camera else -global_transform.basis.z
 	var aim_dot := cam_fwd.dot(to_tgt.normalized()) if dist > 0.05 else 1.0
 	var max_r: float = float(NOZZLES[_nozzle_idx]["range"]) + (float(get_node("/root/GameState").get_washer_range_bonus()) if has_node("/root/GameState") else 0.0)
-	var should_spray: bool = (aim_dot >= 0.88 and dist <= max_r + 0.5)
+	var should_spray: bool = (aim_dot >= 0.86 and dist <= max_r + 0.6)
 	if should_spray != _is_spraying:
 		set_spraying(should_spray)
 	if _is_spraying:
@@ -1116,23 +1161,35 @@ func _step_bot(delta: float) -> void:
 			_perform_spray_casts()
 
 
-func _find_bot_target() -> CleanableSurface:
-	var best: CleanableSurface = null
-	var best_score := INF
+func _rebuild_bot_queue() -> void:
+	_bot_queue.clear()
+	var scored: Array = []
 	for node in get_tree().get_nodes_in_group("cleanable"):
 		if not (node is CleanableSurface):
 			continue
 		var s := node as CleanableSurface
 		if s.is_completed or _bot_skip.has(s.get_instance_id()):
 			continue
-		var d := global_position.distance_to(s.global_position)
-		var score := d * (1.0 - s.get_clean_ratio() * 0.35)
-		if score < best_score:
-			best_score = score
-			best = s
-	if best == null and not _bot_skip.is_empty():
+		var info := s.get_world_bounds_info()
+		var rad := float(info["radius"])
+		var d := global_position.distance_to(info["center"])
+		# Prioritize nearby manageable objects & carpets first, saving giant perimeter walls/floors for last!
+		var size_penalty := 12.0 if rad > 6.0 else (4.0 if rad > 3.5 else 0.0)
+		var prog_bonus := s.get_clean_ratio() * 4.5
+		scored.append([d + size_penalty - prog_bonus, s])
+	scored.sort_custom(func(a, b): return float(a[0]) < float(b[0]))
+	for item in scored:
+		_bot_queue.append(item[1] as CleanableSurface)
+	if _bot_queue.is_empty() and not _bot_skip.is_empty():
 		_bot_skip.clear()
 		for node in get_tree().get_nodes_in_group("cleanable"):
 			if node is CleanableSurface and not (node as CleanableSurface).is_completed:
-				return node as CleanableSurface
-	return best
+				_bot_queue.append(node as CleanableSurface)
+
+
+func _pop_next_bot_target() -> CleanableSurface:
+	while not _bot_queue.is_empty():
+		var s: CleanableSurface = _bot_queue.pop_front()
+		if is_instance_valid(s) and not s.is_completed:
+			return s
+	return null

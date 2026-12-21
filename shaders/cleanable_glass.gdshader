@@ -47,10 +47,11 @@ vec2 get_world_uv(vec3 wp, vec3 wn) {
 }
 
 void fragment() {
-	vec3 mask_rgb = texture(mask_tex, UV).rgb;
-	float clean_mask = mask_rgb.r;
-	float sludge = mask_rgb.g;
-	float foam = mask_rgb.b;
+	vec4 mask_rgba = texture(mask_tex, UV);
+	float clean_mask = mask_rgba.r;
+	float sludge = mask_rgba.g;
+	float foam = mask_rgba.b;
+	float wet = clamp(mask_rgba.a, 0.0, 1.0);
 	vec2 w_uv = get_world_uv(v_world_pos, v_world_normal) * uv_scale;
 
 	// Hard-water streaks + hazy dust grime film that partially obscures the interior
@@ -73,8 +74,8 @@ void fragment() {
 	base_albedo = mix(base_albedo, vec3(0.94, 0.97, 1.0), foam_vis);
 
 	ALBEDO = mix(base_albedo, vec3(1.0), flash_amount * 0.70);
-	ALPHA = clamp(mix(dirty_alpha, clean_alpha, clean_mask) + wet_edge * 0.14 + foam_vis * 0.28 + flash_amount * 0.35, 0.08, 0.98);
-	ROUGHNESS = mix(mix(dirt_roughness, 0.36, sludge), clean_roughness, clean_mask);
-	SPECULAR = mix(0.25, 0.92, clean_mask);
+	ALPHA = clamp(mix(dirty_alpha, clean_alpha, clean_mask) + wet_edge * 0.12 + wet * 0.08 + foam_vis * 0.28 + flash_amount * 0.35, 0.08, 0.98);
+	ROUGHNESS = mix(mix(mix(dirt_roughness, 0.36, sludge), clean_roughness, clean_mask), 0.03, wet);
+	SPECULAR = mix(mix(0.25, 0.92, clean_mask), 0.98, wet);
 	METALLIC = 0.0;
 }

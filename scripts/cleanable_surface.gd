@@ -25,7 +25,7 @@ const STYLE_TEX_MAP := {
 
 static var _tex_cache: Dictionary = {}
 
-@export_enum("Plain", "Tile", "Brick", "Wood", "Stone", "Metal", "Foliage", "Siding", "Grate", "Soil", "Shingles", "PoolTile") var surface_style: int = 0
+@export_enum("Plain", "Tile", "Brick", "Wood", "Stone", "Metal", "Foliage", "Siding", "Grate", "Soil", "Shingles", "PoolTile", "Carpet") var surface_style: int = 0
 @export var is_glass: bool = false
 @export_enum("Auto", "Box", "Cylinder", "BevelBox", "Slats", "Lathe") var mesh_shape: int = 0
 @export var box_size: Vector3 = Vector3.ZERO ## Used by Box, BevelBox, and Slats.
@@ -53,6 +53,9 @@ var _total_pixels: int = 0
 var _flash_timer: float = 0.0
 var _world_span: float = 2.0 ## Approximate meters per full UV tile for consistent world-space spray size.
 var _vision_mode: int = 0
+var _has_wet_pixels: bool = false
+var _evap_accum: float = 0.0
+var _wet_coords: Dictionary = {} # PackedInt32 / int key (y*res+x) -> true for ultra-fast O(wet) evaporation!
 
 
 func set_vision_mode(mode: int) -> void:
@@ -84,6 +87,14 @@ func _ready() -> void:
 
 
 func _process(delta: float) -> void:
+	# Realistic damp-to-evaporation decay (only touches wet pixels -> ultra fast on mobile!)
+	if _has_wet_pixels:
+		_evap_accum += delta
+		if _evap_accum >= 0.28:
+			var step_dt := _evap_accum
+			_evap_accum = 0.0
+			_evaporate_wetness(step_dt)
+
 	if _dirty_tex:
 		_mask_texture.update(_mask_image)
 		_dirty_tex = false
@@ -95,6 +106,34 @@ func _process(delta: float) -> void:
 	if _flash_timer > 0.0:
 		_flash_timer = maxf(0.0, _flash_timer - delta * 2.5)
 		_shader_mat.set_shader_parameter("flash_amount", _flash_timer)
+
+
+func _evaporate_wetness(dt: float) -> void:
+	if _mask_image == null or _wet_coords.is_empty():
+		_has_wet_pixels = false
+		return
+	var evap_rate := 0.036 if surface_style == 12 else 0.072 # Carpet dries slower than hard surfaces!
+	var drop := evap_rate * dt
+	var res := mask_resolution
+	var to_remove := []
+	var changed := false
+	for key in _wet_coords.keys():
+		var k := int(key)
+		var x := k % res
+		var y := k / res
+		var px := _mask_image.get_pixel(x, y)
+		var nw := maxf(0.0, px.a - drop)
+		if nw != px.a:
+			_mask_image.set_pixel(x, y, Color(px.r, px.g, px.b, nw))
+			changed = true
+		if nw <= 0.008:
+			to_remove.append(key)
+	for key in to_remove:
+		_wet_coords.erase(key)
+	if _wet_coords.is_empty():
+		_has_wet_pixels = false
+	if changed:
+		_dirty_tex = true
 
 
 func _setup_mesh() -> void:
@@ -144,10 +183,12 @@ func _setup_mesh() -> void:
 
 
 func _setup_mask_and_material() -> void:
-	# R = clean mask (0 dirty, 1 clean), G = thickened sloshed sludge, B = soap foam
+	# R = clean mask (0 dirty, 1 clean), G = thickened sloshed sludge, B = soap foam, A = wetness (0 dry, 1 wet)
 	_mask_image = Image.create(mask_resolution, mask_resolution, false, Image.FORMAT_RGBA8)
 	var init_g := clampf(initial_thickness, 0.0, 1.0)
-	_mask_image.fill(Color(0.0, init_g, 0.0, 1.0))
+	_mask_image.fill(Color(0.0, init_g, 0.0, 0.0))
+	_wet_coords.clear()
+	_has_wet_pixels = false
 	_mask_texture = ImageTexture.create_from_image(_mask_image)
 	_total_pixels = mask_resolution * mask_resolution
 
@@ -203,6 +244,17 @@ func get_clean_ratio() -> float:
 	if _total_pixels <= 0:
 		return 0.0
 	return clampf(float(_cleaned_count) / float(_total_pixels), 0.0, 1.0)
+
+
+func get_world_bounds_info() -> Dictionary:
+	## Returns world-space center, horizontal radius, and size so the Bot can orbit cleanly!
+	if mesh == null or not is_inside_tree():
+		return {"center": global_position if is_inside_tree() else position, "radius": 1.0, "size": Vector3.ONE}
+	var aabb := mesh.get_aabb()
+	var center := to_global(aabb.get_center())
+	var s := aabb.size
+	var h_rad := Vector2(s.x, s.z).length() * 0.5
+	return {"center": center, "radius": h_rad, "size": s}
 
 
 func get_dirty_world_point(prefer_pos: Vector3) -> Vector3:
@@ -524,7 +576,16 @@ func _paint_ellipse(uv: Vector2, rx_uv: float, ry_uv: float, strength: float, is
 			var cur := px.r
 			var sludge := px.g
 			var foam := px.b
+			var wet := px.a
+			# Always soak pixels touched by water/mop even if already clean (does NOT count as grime!)
+			var new_wet := maxf(wet, clampf(0.65 + falloff * 0.45, 0.0, 1.0))
+			if new_wet > wet + 0.02:
+				_wet_coords[y * mask_resolution + x] = true
+				_has_wet_pixels = true
 			if cur >= 0.99 and sludge <= 0.01 and foam <= 0.01:
+				if new_wet != wet:
+					_mask_image.set_pixel(x, y, Color(cur, sludge, foam, new_wet))
+					changed = true
 				continue
 
 			var foam_boost := 1.0 + foam * (soap_boost_mult * (1.35 if is_mop else 1.0))
@@ -541,10 +602,10 @@ func _paint_ellipse(uv: Vector2, rx_uv: float, ry_uv: float, strength: float, is
 			else:
 				new_clean = clampf(cur + falloff * eff_strength, 0.0, 1.0)
 
-			if new_clean != cur or new_sludge != sludge or new_foam != foam:
+			if new_clean != cur or new_sludge != sludge or new_foam != foam or new_wet != wet:
 				if cur < 0.85 and new_clean >= 0.85:
 					_cleaned_count += 1
-				_mask_image.set_pixel(x, y, Color(new_clean, new_sludge, new_foam, 1.0))
+				_mask_image.set_pixel(x, y, Color(new_clean, new_sludge, new_foam, new_wet))
 				changed = true
 
 	if changed:
@@ -592,6 +653,8 @@ func _paint_slosh(uv: Vector2, down_uv: Vector2, radius_uv: float, sludge_mult: 
 				if cur < 0.85 and new_clean >= 0.85:
 					_cleaned_count += 1
 				_mask_image.set_pixel(x, y, Color(new_clean, new_sludge, maxf(0.0, foam - 0.3), 1.0))
+				_wet_coords[y * mask_resolution + x] = true
+				_has_wet_pixels = true
 				changed = true
 			else:
 				# Lower run-off pools grime and thickens it into darker heavy sludge!
@@ -607,6 +670,8 @@ func _paint_slosh(uv: Vector2, down_uv: Vector2, radius_uv: float, sludge_mult: 
 				if cur >= 0.85 and new_clean < 0.85:
 					_cleaned_count = maxi(0, _cleaned_count - 1)
 				_mask_image.set_pixel(x, y, Color(new_clean, new_sludge, maxf(0.0, foam - 0.25), 1.0))
+				_wet_coords[y * mask_resolution + x] = true
+				_has_wet_pixels = true
 				changed = true
 
 	if changed:
@@ -639,8 +704,11 @@ func _paint_foam_ellipse(uv: Vector2, rx_uv: float, ry_uv: float) -> void:
 			if px.r >= 0.98:
 				continue
 			var new_foam := clampf(px.b + falloff * 0.92, 0.0, 1.0)
-			if new_foam > px.b:
-				_mask_image.set_pixel(x, y, Color(px.r, px.g, new_foam, 1.0))
+			var new_wet := maxf(px.a, 0.45)
+			if new_foam > px.b or new_wet > px.a:
+				_mask_image.set_pixel(x, y, Color(px.r, px.g, new_foam, new_wet))
+				_wet_coords[y * mask_resolution + x] = true
+				_has_wet_pixels = true
 				changed = true
 
 	if changed:
@@ -649,7 +717,12 @@ func _paint_foam_ellipse(uv: Vector2, rx_uv: float, ry_uv: float) -> void:
 
 func _complete_surface() -> void:
 	is_completed = true
-	_mask_image.fill(Color(1.0, 0.0, 0.0, 1.0))
+	# Preserve wetness visually so freshly completed surfaces glisten wet and dry off naturally!
+	var res := mask_resolution
+	for y in range(res):
+		for x in range(res):
+			var w := _mask_image.get_pixel(x, y).a
+			_mask_image.set_pixel(x, y, Color(1.0, 0.0, 0.0, w))
 	_mask_texture.update(_mask_image)
 	_dirty_tex = false
 	_cleaned_count = _total_pixels
