@@ -19,7 +19,7 @@ const NOZZLES := [
 	{"name": "0° Pinpoint", "world_radius": 0.075, "strength": 0.98, "spread_deg": 0.4, "rays": 1, "range": 10.5, "falloff_exp": 0.7, "min_falloff": 0.42, "tightness": 0.96, "pitch_hz": 1.45, "color": Color(0.95, 0.28, 0.24)},
 	{"name": "15° Narrow", "world_radius": 0.115, "strength": 0.80, "spread_deg": 1.6, "rays": 3, "range": 8.8, "falloff_exp": 1.35, "min_falloff": 0.24, "tightness": 0.76, "pitch_hz": 1.18, "color": Color(0.96, 0.78, 0.20)},
 	{"name": "25° Medium", "world_radius": 0.160, "strength": 0.58, "spread_deg": 2.8, "rays": 4, "range": 7.4, "falloff_exp": 2.0, "min_falloff": 0.12, "tightness": 0.54, "pitch_hz": 0.96, "color": Color(0.28, 0.84, 0.42)},
-	{"name": "40° Wide", "world_radius": 0.210, "strength": 0.40, "spread_deg": 4.8, "rays": 5, "range": 5.8, "falloff_exp": 2.8, "min_falloff": 0.05, "tightness": 0.28, "pitch_hz": 0.76, "color": Color(0.92, 0.95, 0.98)},
+	{"name": "40° Wide", "world_radius": 0.420, "strength": 0.40, "spread_deg": 9.6, "rays": 9, "range": 5.8, "falloff_exp": 2.8, "min_falloff": 0.05, "tightness": 0.28, "pitch_hz": 0.76, "color": Color(0.92, 0.95, 0.98)},
 ]
 
 @export var move_speed: float = 4.2
