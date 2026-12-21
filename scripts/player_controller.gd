@@ -987,7 +987,18 @@ func _perform_spray_casts() -> void:
 		if collider is Node:
 			var parent := (collider as Node).get_parent()
 			if parent is CleanableSurface:
-				(parent as CleanableSurface).apply_spray_world(hit["position"], hit["normal"], eff_radius, eff_strength)
+				var surf := parent as CleanableSurface
+				var apply_str := eff_strength
+				var apply_rad := eff_radius
+				# Wide 40° nozzle bonus on large flat ground, walls, roofs, siding & carpets
+				# (benefits both manual players and the bot without overpowering small 3D props/slats!)
+				if _nozzle_idx == 3:
+					var sb_sz: Vector3 = surf.get_world_bounds_info()["size"]
+					var is_broad_flat := _bot_is_floor_surface(surf, sb_sz) or _bot_is_wall_surface(surf, sb_sz) or maxf(sb_sz.x, sb_sz.z) >= 2.0
+					if is_broad_flat:
+						apply_str = clampf(maxf(apply_str * 2.2, 0.36 * edge_falloff), 0.0, 1.0)
+						apply_rad *= 1.45
+				surf.apply_spray_world(hit["position"], hit["normal"], apply_rad, apply_str)
 
 
 func _perform_foam_casts() -> void:
@@ -1219,9 +1230,9 @@ func _step_bot(delta: float) -> void:
 	var desired_nozzle := 1 # 15° Narrow default workhorse
 	if (_bot_view_stall_t >= 1.5 or cur_ratio >= 0.92) and obj_rad >= 0.14 and not is_detailed:
 		desired_nozzle = 0 # 0° Pinpoint for stubborn final specks on solid parts
-	elif (is_huge_surface or is_flat_wide_low) and dist_to_tgt <= 2.25 and cur_ratio < 0.80:
-		desired_nozzle = 3 # 40° Wide (strong & fast up to 2.25m on wide surfaces!)
-	elif (is_huge_surface or is_flat_wide_low) and dist_to_tgt <= 3.10 and cur_ratio < 0.84:
+	elif (is_huge_surface or is_flat_wide_low) and dist_to_tgt <= 4.5 and cur_ratio < 0.90:
+		desired_nozzle = 3 # 40° Wide (boosted on broad flat walls, floors, roofs & carpets!)
+	elif (is_huge_surface or is_flat_wide_low) and dist_to_tgt <= 5.2 and cur_ratio < 0.92:
 		desired_nozzle = 2 # 25° Medium (great 5-ray balance!)
 	elif is_thin_or_low or is_detailed or dist_to_tgt > 3.10 or cur_ratio >= 0.80:
 		desired_nozzle = 1 # 15° Narrow (3-ray high-pressure workhorse!)
