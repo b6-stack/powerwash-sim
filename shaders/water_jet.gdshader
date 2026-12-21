@@ -26,13 +26,14 @@ float noise(vec2 p) {
 
 void fragment() {
 	// UV.x = across fan width (0..1, 0.5 = center), UV.y = along jet (0 = nozzle tip, 1 = impact end)
-	float dist_edge = abs(UV.x - 0.5) * 2.0; // 0 center, 1 outer edge
-	float side_fade = pow(smoothstep(1.0, 0.12, dist_edge), mix(1.2, 2.0, nozzle_tightness));
+	float dist_edge = clamp(abs(UV.x - 0.5) * 2.0, 0.0, 1.0);
+	float side_base = max(smoothstep(1.0, 0.12, dist_edge), 0.0001);
+	float side_fade = pow(side_base, mix(1.2, 2.0, nozzle_tightness));
 
 	// Fast scrolling pressurized water streaks along UV.y
 	float s1 = noise(vec2(UV.x * mix(18.0, 6.0, nozzle_tightness), UV.y * 5.0 - TIME * time_speed));
 	float s2 = noise(vec2(UV.x * mix(36.0, 12.0, nozzle_tightness) + 7.3, UV.y * 11.0 - TIME * time_speed * 1.45));
-	float streak = s1 * 0.58 + s2 * 0.42;
+	float streak = clamp(s1 * 0.58 + s2 * 0.42, 0.0, 1.0);
 
 	// Intense tight core right at the nozzle that fans out into frothy spray
 	float start_fade = smoothstep(0.0, 0.05, UV.y);

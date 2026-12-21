@@ -92,16 +92,15 @@ func _apply_touch_visibility() -> void:
 		show_touch = get_node("/root/GameState").should_show_touch_controls()
 	move_pad.visible = show_touch
 	aim_pad.visible = show_touch and _use_dual_stick
+	# Keep SprayButton handled exclusively by ScreenTouch on touch devices for smooth multi-touch;
+	# all other standard Buttons use native pressed signals via emulate_mouse_from_touch=true.
 	if show_touch and DisplayServer.is_touchscreen_available():
 		spray_button.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		nozzle_button.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		if _fan_button:
-			_fan_button.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	else:
 		spray_button.mouse_filter = Control.MOUSE_FILTER_STOP
-		nozzle_button.mouse_filter = Control.MOUSE_FILTER_STOP
-		if _fan_button:
-			_fan_button.mouse_filter = Control.MOUSE_FILTER_STOP
+	nozzle_button.mouse_filter = Control.MOUSE_FILTER_STOP
+	if _fan_button:
+		_fan_button.mouse_filter = Control.MOUSE_FILTER_STOP
 
 
 func _setup_pause_menu() -> void:
@@ -292,34 +291,17 @@ func _input(event: InputEvent) -> void:
 					_player.set_spraying(true)
 				spray_button.modulate = Color(0.55, 0.90, 1.0)
 				get_viewport().set_input_as_handled()
-			elif _fan_button and _fan_button.visible and _fan_button.get_global_rect().has_point(st.position):
-				if _player:
-					_player.toggle_fan_orientation()
-				get_viewport().set_input_as_handled()
-			elif nozzle_button.visible and nozzle_button.get_global_rect().has_point(st.position):
-				if _player:
-					_player.cycle_nozzle()
-				get_viewport().set_input_as_handled()
-			elif _menu_button and _menu_button.get_global_rect().has_point(st.position):
-				if _pause_menu:
-					_pause_menu.set_paused(true, _get_clean_ratio() >= 0.10)
-				get_viewport().set_input_as_handled()
+			elif _is_ui_button_at(st.position):
+				# Let standard Godot Buttons receive the emulated mouse tap without starting camera look
+				return
 			elif _use_dual_stick and aim_pad.visible:
 				if _look_touch_id == -1 and aim_pad.get_global_rect().has_point(st.position):
 					_look_touch_id = st.index
 					_update_aim_stick(st.position)
 					get_viewport().set_input_as_handled()
 			elif _look_touch_id == -1:
-				var hit_tool := false
-				for i in range(_tool_buttons.size()):
-					if _tool_buttons[i].get_global_rect().has_point(st.position):
-						if _player:
-							_player.select_tool(i)
-						hit_tool = true
-						break
-				if not hit_tool:
-					_look_touch_id = st.index
-					_look_last_pos = st.position
+				_look_touch_id = st.index
+				_look_last_pos = st.position
 				get_viewport().set_input_as_handled()
 		else:
 			if st.index == _move_touch_id:
@@ -352,6 +334,19 @@ func _input(event: InputEvent) -> void:
 					if _player:
 						_player.rotate_look_touch(raw_delta.limit_length(35.0))
 			get_viewport().set_input_as_handled()
+
+
+func _is_ui_button_at(pos: Vector2) -> bool:
+	if _fan_button and _fan_button.visible and _fan_button.get_global_rect().has_point(pos):
+		return true
+	if nozzle_button and nozzle_button.visible and nozzle_button.get_global_rect().has_point(pos):
+		return true
+	if _menu_button and _menu_button.visible and _menu_button.get_global_rect().has_point(pos):
+		return true
+	for tb in _tool_buttons:
+		if tb.visible and tb.get_global_rect().has_point(pos):
+			return true
+	return false
 
 
 func _update_move_stick(touch_pos: Vector2) -> void:

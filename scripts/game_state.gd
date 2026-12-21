@@ -16,37 +16,56 @@ const FIXED_LEVELS := [
 		"scene": "res://scenes/main.tscn",
 	},
 	{
+		"id": "pool_estate",
+		"title": "Poolside Estate & Spa",
+		"theme": "backyard",
+		"desc": "Double-size estate yard with in-ground mosaic pool, cedar jacuzzi, loungers, gutters, drains & glass house.",
+		"base_pay": 560,
+		"time_limit": 420,
+		"difficulty": "Hard",
+		"scene": "res://scenes/procedural_level.tscn",
+		"seed": 4421,
+		"scale": 2.0,
+		"pool_mode": "both",
+	},
+	{
 		"id": "office_courtyard",
 		"title": "Office Courtyard Plaza",
 		"theme": "office_courtyard",
-		"desc": "Glass-facade office lobby, granite fountain, bike rack, bollards, cafe seating & plaza drains.",
-		"base_pay": 420,
-		"time_limit": 300,
+		"desc": "Large glass-facade office lobby, granite fountain, bike rack, bollards, cafe seating & plaza drains.",
+		"base_pay": 480,
+		"time_limit": 360,
 		"difficulty": "Medium",
 		"scene": "res://scenes/procedural_level.tscn",
 		"seed": 1042,
+		"scale": 1.8,
+		"pool_mode": "none",
 	},
 	{
 		"id": "city_alley",
 		"title": "City Service Alley",
 		"theme": "city_alley",
-		"desc": "Enclosed brick alley with cones, barricades, rolling dumpster, AC units, pipes, barrels & pallets.",
-		"base_pay": 380,
-		"time_limit": 240,
+		"desc": "Extended enclosed brick alley with cones, barricades, rolling dumpster, AC units, pipes, barrels & pallets.",
+		"base_pay": 440,
+		"time_limit": 300,
 		"difficulty": "Medium",
 		"scene": "res://scenes/procedural_level.tscn",
 		"seed": 2088,
+		"scale": 1.8,
+		"pool_mode": "none",
 	},
 	{
 		"id": "restaurant_exterior",
 		"title": "Bistro Restaurant Patio",
 		"theme": "restaurant_exterior",
-		"desc": "Striped awning storefront, grimy dining windows, heaters, menu board, olive planters & bistro sets.",
-		"base_pay": 480,
-		"time_limit": 300,
+		"desc": "Expanded striped-awning storefront, grimy windows, heaters, menu board, olive planters & bistro sets.",
+		"base_pay": 520,
+		"time_limit": 360,
 		"difficulty": "Hard",
 		"scene": "res://scenes/procedural_level.tscn",
 		"seed": 3177,
+		"scale": 1.8,
+		"pool_mode": "none",
 	},
 ]
 
@@ -73,6 +92,8 @@ var proc_theme: String = "office_courtyard"
 var proc_seed: int = 1042
 var proc_density: float = 1.0
 var proc_dirt_level: float = 1.0
+var proc_scale: float = 1.6
+var proc_pool_mode: String = "auto"
 var time_limit: float = 0.0 # 0 = untimed
 var base_pay: int = 250
 
@@ -139,6 +160,8 @@ func start_fixed_level(level_id: String) -> void:
 			proc_seed = int(lv.get("seed", 0))
 			proc_density = 1.0
 			proc_dirt_level = 1.0
+			proc_scale = float(lv.get("scale", 1.5))
+			proc_pool_mode = str(lv.get("pool_mode", "auto"))
 			time_limit = float(lv["time_limit"])
 			base_pay = int(lv["base_pay"])
 			get_tree().paused = false
@@ -147,7 +170,7 @@ func start_fixed_level(level_id: String) -> void:
 			return
 
 
-func start_procedural_level(theme: String, density: float, dirt_level: float, limit_sec: float, seed_val: int) -> void:
+func start_procedural_level(theme: String, density: float, dirt_level: float, limit_sec: float, seed_val: int, scale_mult: float = 1.5, pool_mode: String = "auto") -> void:
 	var themes := ["office_courtyard", "city_alley", "restaurant_exterior", "backyard"]
 	if theme == "random" or theme == "":
 		var rng := RandomNumberGenerator.new()
@@ -165,15 +188,17 @@ func start_procedural_level(theme: String, density: float, dirt_level: float, li
 	proc_seed = seed_val
 	proc_density = density
 	proc_dirt_level = dirt_level
+	proc_scale = clampf(scale_mult, 1.0, 2.2)
+	proc_pool_mode = pool_mode
 	time_limit = limit_sec
 	var theme_labels := {
 		"office_courtyard": "Office Courtyard",
 		"city_alley": "City Alley",
 		"restaurant_exterior": "Restaurant Patio",
-		"backyard": "Backyard",
+		"backyard": "Backyard Estate",
 	}
 	current_title = "Procedural %s #%d" % [theme_labels.get(theme, theme), seed_val % 1000]
-	base_pay = int(round(300.0 * density * (0.75 + 0.25 * dirt_level) * (1.2 if limit_sec > 0.0 else 1.0)))
+	base_pay = int(round(300.0 * density * (0.7 + 0.3 * proc_scale) * (0.75 + 0.25 * dirt_level) * (1.2 if limit_sec > 0.0 else 1.0)))
 	get_tree().paused = false
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	get_tree().change_scene_to_file("res://scenes/procedural_level.tscn")

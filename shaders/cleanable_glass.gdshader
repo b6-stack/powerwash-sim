@@ -62,8 +62,8 @@ void fragment() {
 	float dirty_alpha = mix(0.78, 0.95, grime_density);
 	dirty_alpha = max(dirty_alpha, clamp(0.86 + sludge * 0.12, 0.0, 0.98));
 
-	// Crisp blue-tinted glass with gentle Fresnel reflection when clean
-	float fresnel = pow(1.0 - max(dot(NORMAL, VIEW), 0.0), 3.0);
+	// Crisp blue-tinted glass with gentle Fresnel reflection when clean (NaN-safe for Metal)
+	float fresnel = pow(max(1.0 - clamp(dot(normalize(NORMAL), normalize(VIEW)), 0.0, 1.0), 0.0001), 3.0);
 	float clean_alpha = mix(0.08, 0.28, fresnel);
 
 	float wet_edge = smoothstep(0.18, 0.55, clean_mask) * (1.0 - smoothstep(0.55, 0.92, clean_mask));

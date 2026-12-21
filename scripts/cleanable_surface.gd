@@ -13,7 +13,19 @@ signal completed(surface_name: String)
 @export var dirt_color: Color = Color(0.24, 0.20, 0.14)
 @export var grime_accent: Color = Color(0.14, 0.17, 0.10)
 @export var uv_scale: float = 1.0
-@export_enum("Plain", "Tile", "Brick", "Wood", "Stone", "Metal", "Foliage", "Siding", "Grate", "Soil", "Shingles") var surface_style: int = 0
+const STYLE_TEX_MAP := {
+	1: ["res://textures/tile_albedo.png", "res://textures/tile_normal.png"],
+	2: ["res://textures/brick_albedo.png", "res://textures/brick_normal.png"],
+	3: ["res://textures/wood_albedo.png", "res://textures/wood_normal.png"],
+	4: ["res://textures/stone_albedo.png", "res://textures/stone_normal.png"],
+	7: ["res://textures/siding_albedo.png", "res://textures/siding_normal.png"],
+	10: ["res://textures/shingles_albedo.png", "res://textures/shingles_normal.png"],
+	11: ["res://textures/pool_tile_albedo.png", "res://textures/pool_tile_normal.png"],
+}
+
+static var _tex_cache: Dictionary = {}
+
+@export_enum("Plain", "Tile", "Brick", "Wood", "Stone", "Metal", "Foliage", "Siding", "Grate", "Soil", "Shingles", "PoolTile") var surface_style: int = 0
 @export var is_glass: bool = false
 @export_enum("Auto", "Box", "Cylinder", "BevelBox", "Slats", "Lathe") var mesh_shape: int = 0
 @export var box_size: Vector3 = Vector3.ZERO ## Used by Box, BevelBox, and Slats.
@@ -110,7 +122,25 @@ func _setup_mask_and_material() -> void:
 	_shader_mat.set_shader_parameter("grime_accent", grime_accent)
 	_shader_mat.set_shader_parameter("uv_scale", uv_scale)
 	_shader_mat.set_shader_parameter("surface_style", surface_style)
+	if not is_glass and STYLE_TEX_MAP.has(surface_style):
+		var paths: Array = STYLE_TEX_MAP[surface_style]
+		var a_tex: Texture2D = _get_cached_tex(paths[0])
+		var n_tex: Texture2D = _get_cached_tex(paths[1])
+		if a_tex != null and n_tex != null:
+			_shader_mat.set_shader_parameter("detail_tex", a_tex)
+			_shader_mat.set_shader_parameter("detail_normal", n_tex)
+			_shader_mat.set_shader_parameter("use_detail_tex", 1.0)
 	material_override = _shader_mat
+
+
+static func _get_cached_tex(path: String) -> Texture2D:
+	if _tex_cache.has(path):
+		return _tex_cache[path] as Texture2D
+	if ResourceLoader.exists(path):
+		var t := load(path) as Texture2D
+		_tex_cache[path] = t
+		return t
+	return null
 
 
 func _ensure_collision() -> void:

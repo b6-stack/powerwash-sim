@@ -460,12 +460,14 @@ func cycle_nozzle(step: int = 1) -> void:
 
 func toggle_fan_orientation() -> void:
 	_fan_vertical = not _fan_vertical
+	_jet_dirty = true
 	fan_orientation_changed.emit(_fan_vertical)
 	_rebuild_jet_mesh(maxf(1.2, _last_hit_dist()))
 
 
 func _apply_nozzle_visuals() -> void:
 	var n: Dictionary = NOZZLES[_nozzle_idx]
+	_jet_dirty = true
 	nozzle_changed.emit(n["name"], _nozzle_idx)
 	if nozzle_ring and nozzle_ring.material_override is StandardMaterial3D:
 		(nozzle_ring.material_override as StandardMaterial3D).albedo_color = n["color"]
@@ -480,47 +482,57 @@ func _last_hit_dist() -> float:
 	return float(NOZZLES[_nozzle_idx]["range"]) * 0.6
 
 
+var _jet_last_dist: float = -1.0
+var _jet_dirty: bool = true
+
 func _rebuild_jet_mesh(length: float) -> void:
 	if _jet_mesh_inst == null:
 		return
 	var n: Dictionary = NOZZLES[_nozzle_idx]
 	var spread_rad := deg_to_rad(float(n["spread_deg"]))
-	var half_end_w := maxf(0.032, tan(spread_rad) * length)
-	var half_start_w := 0.016
+	var half_end_w := maxf(0.032, tan(spread_rad))
+	var half_start_w := 0.006
 	var half_end_thick := maxf(0.018, half_end_w * 0.24)
-	var half_start_thick := 0.012
+	var half_start_thick := 0.004
 
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	# Rebuild the unit-length mesh only when nozzle or H/V orientation changes (avoids Metal buffer flicker!)
+	if _jet_dirty or _jet_mesh_inst.mesh == null:
+		_jet_dirty = false
+		var st := SurfaceTool.new()
+		st.begin(Mesh.PRIMITIVE_TRIANGLES)
 
-	var sheets := [
-		[Vector3.RIGHT, half_start_w, half_end_w],
-		[Vector3.UP, half_start_thick, half_end_thick],
-	]
-	if _fan_vertical:
-		sheets = [
-			[Vector3.UP, half_start_w, half_end_w],
-			[Vector3.RIGHT, half_start_thick, half_end_thick],
+		var sheets := [
+			[Vector3.RIGHT, half_start_w, half_end_w],
+			[Vector3.UP, half_start_thick, half_end_thick],
 		]
+		if _fan_vertical:
+			sheets = [
+				[Vector3.UP, half_start_w, half_end_w],
+				[Vector3.RIGHT, half_start_thick, half_end_thick],
+			]
 
-	for sh in sheets:
-		var axis: Vector3 = sh[0]
-		var sw: float = sh[1]
-		var ew: float = sh[2]
-		var p0 := -axis * sw
-		var p1 := axis * sw
-		var p2 := Vector3(0, 0, -length) + axis * ew
-		var p3 := Vector3(0, 0, -length) - axis * ew
+		for sh in sheets:
+			var axis: Vector3 = sh[0]
+			var sw: float = sh[1]
+			var ew: float = sh[2]
+			var p0 := -axis * sw
+			var p1 := axis * sw
+			var p2 := Vector3(0, 0, -1.0) + axis * ew
+			var p3 := Vector3(0, 0, -1.0) - axis * ew
 
-		st.set_uv(Vector2(0.0, 0.0)); st.add_vertex(p0)
-		st.set_uv(Vector2(1.0, 0.0)); st.add_vertex(p1)
-		st.set_uv(Vector2(1.0, 1.0)); st.add_vertex(p2)
+			st.set_uv(Vector2(0.0, 0.0)); st.add_vertex(p0)
+			st.set_uv(Vector2(1.0, 0.0)); st.add_vertex(p1)
+			st.set_uv(Vector2(1.0, 1.0)); st.add_vertex(p2)
 
-		st.set_uv(Vector2(0.0, 0.0)); st.add_vertex(p0)
-		st.set_uv(Vector2(1.0, 1.0)); st.add_vertex(p2)
-		st.set_uv(Vector2(0.0, 1.0)); st.add_vertex(p3)
+			st.set_uv(Vector2(0.0, 0.0)); st.add_vertex(p0)
+			st.set_uv(Vector2(1.0, 1.0)); st.add_vertex(p2)
+			st.set_uv(Vector2(0.0, 1.0)); st.add_vertex(p3)
 
-	_jet_mesh_inst.mesh = st.commit()
+		_jet_mesh_inst.mesh = st.commit()
+
+	var clamped_len := clampf(length, 0.2, 16.0)
+	_jet_mesh_inst.scale = Vector3(clamped_len, clamped_len, clamped_len)
+	_jet_last_dist = clamped_len
 
 
 func rotate_look_touch(relative: Vector2) -> void:

@@ -7,10 +7,13 @@ const CARD_COLOR := Color(0.13, 0.19, 0.27, 0.96)
 const ACCENT := Color(0.22, 0.72, 0.96, 1.0)
 
 var _tabs: TabContainer
+var _tab_buttons: Array[Button] = []
 var _money_label: Label
 
 # Procedural controls
 var _theme_opt: OptionButton
+var _size_opt: OptionButton
+var _pool_opt: OptionButton
 var _density_opt: OptionButton
 var _dirt_opt: OptionButton
 var _time_opt: OptionButton
@@ -97,18 +100,47 @@ func _build_ui() -> void:
 		quit_btn.pressed.connect(func(): get_tree().quit())
 		header.add_child(quit_btn)
 
-	# Main tabbed content panel
+	# Large thumb-friendly top navigation tabs (super reliable on iPad & Android touchscreens!)
+	var nav_row := HBoxContainer.new()
+	nav_row.set_anchors_preset(Control.PRESET_TOP_WIDE)
+	nav_row.offset_left = 36.0
+	nav_row.offset_right = -36.0
+	nav_row.offset_top = 104.0
+	nav_row.offset_bottom = 158.0
+	nav_row.add_theme_constant_override("separation", 12)
+	add_child(nav_row)
+
+	var tab_names := ["Fixed Jobs", "Procedural Job", "Options"]
+	for i in range(tab_names.size()):
+		var tb := Button.new()
+		tb.text = tab_names[i]
+		tb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		tb.add_theme_font_size_override("font_size", 20)
+		var idx := i
+		tb.pressed.connect(func(): _select_tab(idx))
+		nav_row.add_child(tb)
+		_tab_buttons.append(tb)
+
+	# Main tabbed content panel (hidden native tiny TabBar in favor of large buttons above)
 	_tabs = TabContainer.new()
+	_tabs.tabs_visible = false
 	_tabs.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_tabs.offset_left = 36.0
 	_tabs.offset_right = -36.0
-	_tabs.offset_top = 108.0
-	_tabs.offset_bottom = -28.0
+	_tabs.offset_top = 168.0
+	_tabs.offset_bottom = -24.0
 	add_child(_tabs)
 
 	_build_fixed_tab()
 	_build_procedural_tab()
 	_build_options_tab()
+	_select_tab(0)
+
+
+func _select_tab(idx: int) -> void:
+	_tabs.current_tab = idx
+	for i in range(_tab_buttons.size()):
+		_tab_buttons[i].modulate = Color(0.45, 0.88, 1.0) if i == idx else Color(0.92, 0.94, 0.97)
 
 
 func _build_fixed_tab() -> void:
@@ -221,9 +253,24 @@ func _build_procedural_tab() -> void:
 	form.add_child(_mk_label("Site Theme:"))
 	_theme_opt = OptionButton.new()
 	_theme_opt.custom_minimum_size = Vector2(300, 42)
-	for t in ["Random Theme", "Office Courtyard", "City Alley (Cones)", "Restaurant Exterior", "Backyard Patio"]:
+	for t in ["Random Theme", "Office Courtyard", "City Alley (Cones)", "Restaurant Exterior", "Backyard Estate"]:
 		_theme_opt.add_item(t)
 	form.add_child(_theme_opt)
+
+	form.add_child(_mk_label("Level Size:"))
+	_size_opt = OptionButton.new()
+	_size_opt.custom_minimum_size = Vector2(300, 42)
+	for sz in ["Compact (1.0x)", "Large (1.5x)", "Huge (2.0x — Double!)"]:
+		_size_opt.add_item(sz)
+	_size_opt.selected = 2
+	form.add_child(_size_opt)
+
+	form.add_child(_mk_label("Pool / Jacuzzi:"))
+	_pool_opt = OptionButton.new()
+	_pool_opt.custom_minimum_size = Vector2(300, 42)
+	for pm in ["Auto (Random)", "In-Ground Pool", "Above-Ground Pool", "Cedar Jacuzzi / Spa", "Pool + Jacuzzi", "None"]:
+		_pool_opt.add_item(pm)
+	form.add_child(_pool_opt)
 
 	form.add_child(_mk_label("Asset Density:"))
 	_density_opt = OptionButton.new()
@@ -355,6 +402,8 @@ func _mk_label(txt: String) -> Label:
 
 func _on_generate_pressed() -> void:
 	var themes := ["random", "office_courtyard", "city_alley", "restaurant_exterior", "backyard"]
+	var scales := [1.0, 1.5, 2.0]
+	var pools := ["auto", "inground", "aboveground", "jacuzzi", "both", "none"]
 	var densities := [0.6, 1.0, 1.45]
 	var dirts := [0.6, 1.0, 1.45]
 	var times := [0.0, 180.0, 300.0, 420.0]
@@ -367,7 +416,9 @@ func _on_generate_pressed() -> void:
 		densities[_density_opt.selected],
 		dirts[_dirt_opt.selected],
 		times[_time_opt.selected],
-		seed_val
+		seed_val,
+		scales[_size_opt.selected],
+		pools[_pool_opt.selected]
 	)
 
 

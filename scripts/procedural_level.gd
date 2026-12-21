@@ -14,6 +14,8 @@ func _ready() -> void:
 	var seed_val := 1042
 	var density := 1.0
 	var dirt_level := 1.0
+	var scale_mult := 1.6
+	var pool_mode := "auto"
 
 	if has_node("/root/GameState"):
 		var gs = get_node("/root/GameState")
@@ -21,11 +23,13 @@ func _ready() -> void:
 		seed_val = gs.proc_seed
 		density = gs.proc_density
 		dirt_level = gs.proc_dirt_level
+		scale_mult = gs.proc_scale
+		pool_mode = gs.proc_pool_mode
 
 	var gen: Node3D = LEVEL_GEN_SCRIPT.new()
 	gen.name = "GeneratedLevel"
 	level_root.add_child(gen)
-	gen.generate(theme, seed_val, density, dirt_level, player)
+	gen.generate(theme, seed_val, density, dirt_level, player, scale_mult, pool_mode)
 
 	if hud and hud.has_method("refresh_surfaces"):
 		hud.refresh_surfaces()
