@@ -64,6 +64,19 @@ var _foam_particles: CPUParticles3D
 var _mop_node: Node3D
 var _mop_scrub_t: float = 0.0
 
+# Auto-Clean Bot state (runs only when GameState.bot_active == true)
+var _bot_target: CleanableSurface
+var _bot_target_pos: Vector3 = Vector3.ZERO
+var _bot_retarget_t: float = 0.0
+var _bot_stuck_t: float = 0.0
+var _bot_strafe_t: float = 0.0
+var _bot_strafe_dir: float = 1.0
+var _bot_last_pos: Vector3 = Vector3.ZERO
+var _bot_stall_t: float = 0.0
+var _bot_last_ratio: float = 0.0
+var _bot_skip: Dictionary = {} # instance_id -> remaining cooldown seconds
+var _bot_sweep_t: float = 0.0
+
 # Dynamic spray VFX nodes
 var _jet_mesh_inst: MeshInstance3D
 var _jet_mat: ShaderMaterial
@@ -742,6 +755,13 @@ func _physics_process(delta: float) -> void:
 	if Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT):
 		kb_dir.x += 1.0
 
+	var bot_on := false
+	if has_node("/root/GameState"):
+		bot_on = bool(get_node("/root/GameState").bot_active)
+	if bot_on:
+		_step_bot(delta)
+		return
+
 	var input_vec := _move_input if _move_input.length_squared() > 0.01 else kb_dir.limit_length(1.0)
 	var forward := -global_transform.basis.z
 	var right := global_transform.basis.x
@@ -977,3 +997,142 @@ func _perform_mop_casts() -> void:
 		var parent := (col as Node).get_parent()
 		if parent is CleanableSurface:
 			(parent as CleanableSurface).apply_mop_world(hit["position"], hit["normal"], mop_rad, mop_str)
+
+
+func _step_bot(delta: float) -> void:
+	## Autonomous demo bot: hunts actual remaining dirty pixels via real physics/raycasts.
+	## Never locks or clips the host cursor.
+	var speed_mult := 1.0
+	if has_node("/root/GameState"):
+		speed_mult = float(get_node("/root/GameState").bot_speed)
+
+	var to_erase := []
+	for k in _bot_skip.keys():
+		_bot_skip[k] = float(_bot_skip[k]) - delta
+		if float(_bot_skip[k]) <= 0.0:
+			to_erase.append(k)
+	for k in to_erase:
+		_bot_skip.erase(k)
+
+	_bot_retarget_t -= delta
+	_bot_sweep_t += delta
+
+	var need_new := (_bot_target == null or not is_instance_valid(_bot_target) or _bot_target.is_completed)
+	if need_new or _bot_retarget_t <= 0.0:
+		if need_new:
+			_bot_target = _find_bot_target()
+			_bot_stall_t = 0.0
+			_bot_last_ratio = _bot_target.get_clean_ratio() if _bot_target != null else 0.0
+		if _bot_target != null:
+			_bot_target_pos = _bot_target.get_dirty_world_point(camera.global_position if camera else global_position)
+			_bot_retarget_t = 0.55
+		else:
+			set_spraying(false)
+			velocity.x = 0.0
+			velocity.z = 0.0
+			move_and_slide()
+			return
+
+	var cur_ratio := _bot_target.get_clean_ratio()
+	if cur_ratio > _bot_last_ratio + 0.004:
+		_bot_last_ratio = cur_ratio
+		_bot_stall_t = 0.0
+	else:
+		_bot_stall_t += delta
+		if _bot_stall_t >= 9.0:
+			_bot_skip[_bot_target.get_instance_id()] = 12.0
+			_bot_target = null
+			_bot_stall_t = 0.0
+			set_spraying(false)
+			return
+
+	if _tool_idx != ToolType.WASHER:
+		select_tool(ToolType.WASHER)
+	var desired_nozzle := 3 if cur_ratio < 0.72 else (2 if cur_ratio < 0.90 else 1)
+	if _nozzle_idx != desired_nozzle:
+		_nozzle_idx = desired_nozzle
+		_apply_nozzle_visuals()
+
+	var eye := camera.global_position if camera else (global_position + Vector3(0, 1.55, 0))
+	var sweep_off := Vector3(sin(_bot_sweep_t * 3.1) * 0.22, cos(_bot_sweep_t * 2.2) * 0.12, 0.0)
+	var to_tgt := (_bot_target_pos + sweep_off) - eye
+	var dist := to_tgt.length()
+	var horiz := Vector2(to_tgt.x, to_tgt.z).length()
+	var target_yaw := atan2(-to_tgt.x, -to_tgt.z)
+	var target_pitch := clampf(atan2(to_tgt.y, maxf(0.05, horiz)), -1.18, 1.08)
+
+	var turn_rate := 4.8 * speed_mult
+	_yaw = lerp_angle(_yaw, target_yaw, minf(1.0, delta * turn_rate))
+	_pitch = lerpf(_pitch, target_pitch, minf(1.0, delta * turn_rate))
+	rotation.y = _yaw
+	if camera:
+		camera.rotation.x = _pitch
+
+	var ideal_dist := 3.2 if desired_nozzle == 3 else (2.5 if desired_nozzle == 2 else 2.0)
+	var move_vec := Vector3.ZERO
+	var flat_to := Vector3(to_tgt.x, 0.0, to_tgt.z)
+	if flat_to.length_squared() > 0.01:
+		var fwd_dir := flat_to.normalized()
+		if _bot_strafe_t > 0.0:
+			_bot_strafe_t -= delta
+			var side_dir := Vector3(-fwd_dir.z, 0.0, fwd_dir.x) * _bot_strafe_dir
+			move_vec = (side_dir + fwd_dir * 0.35).normalized()
+		elif horiz > ideal_dist + 0.65:
+			move_vec = fwd_dir
+		elif horiz < ideal_dist - 0.95 and horiz > 0.2:
+			move_vec = -fwd_dir * 0.5
+
+	velocity.x = move_vec.x * move_speed * speed_mult
+	velocity.z = move_vec.z * move_speed * speed_mult
+	if not is_on_floor():
+		velocity.y -= 15.0 * delta
+	else:
+		velocity.y = 0.0
+	move_and_slide()
+
+	if move_vec.length_squared() > 0.1:
+		if global_position.distance_squared_to(_bot_last_pos) < 0.0004:
+			_bot_stuck_t += delta
+			if _bot_stuck_t > 0.75:
+				_bot_strafe_t = 0.85
+				_bot_strafe_dir = -_bot_strafe_dir
+				_bot_stuck_t = 0.0
+		else:
+			_bot_stuck_t = 0.0
+	_bot_last_pos = global_position
+
+	_update_aim_and_fx(delta)
+
+	var cam_fwd := -camera.global_transform.basis.z if camera else -global_transform.basis.z
+	var aim_dot := cam_fwd.dot(to_tgt.normalized()) if dist > 0.05 else 1.0
+	var max_r: float = float(NOZZLES[_nozzle_idx]["range"]) + (float(get_node("/root/GameState").get_washer_range_bonus()) if has_node("/root/GameState") else 0.0)
+	var should_spray: bool = (aim_dot >= 0.88 and dist <= max_r + 0.5)
+	if should_spray != _is_spraying:
+		set_spraying(should_spray)
+	if _is_spraying:
+		_spray_accum += delta * speed_mult
+		if _spray_accum >= 0.036:
+			_spray_accum = 0.0
+			_perform_spray_casts()
+
+
+func _find_bot_target() -> CleanableSurface:
+	var best: CleanableSurface = null
+	var best_score := INF
+	for node in get_tree().get_nodes_in_group("cleanable"):
+		if not (node is CleanableSurface):
+			continue
+		var s := node as CleanableSurface
+		if s.is_completed or _bot_skip.has(s.get_instance_id()):
+			continue
+		var d := global_position.distance_to(s.global_position)
+		var score := d * (1.0 - s.get_clean_ratio() * 0.35)
+		if score < best_score:
+			best_score = score
+			best = s
+	if best == null and not _bot_skip.is_empty():
+		_bot_skip.clear()
+		for node in get_tree().get_nodes_in_group("cleanable"):
+			if node is CleanableSurface and not (node as CleanableSurface).is_completed:
+				return node as CleanableSurface
+	return best

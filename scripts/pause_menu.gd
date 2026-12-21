@@ -8,6 +8,8 @@ signal cash_out_requested
 
 var _pause_panel: Control
 var _options_box: Control
+var _freeplay_box: Control
+var _freeplay_btn: Button
 var _main_box: Control
 var _results_panel: Control
 var _results_body: Label
@@ -15,6 +17,11 @@ var _results_title: Label
 var _cash_out_btn: Button
 var _is_paused: bool = false
 var _results_shown: bool = false
+var _hud: Node
+
+
+func set_hud(hud_node: Node) -> void:
+	_hud = hud_node
 
 
 func _ready() -> void:
@@ -44,6 +51,10 @@ func set_paused(paused: bool, can_cash_out: bool = false) -> void:
 	if paused:
 		_main_box.visible = true
 		_options_box.visible = false
+		if _freeplay_box:
+			_freeplay_box.visible = false
+		if _freeplay_btn and has_node("/root/GameState"):
+			_freeplay_btn.visible = bool(get_node("/root/GameState").free_play)
 		_cash_out_btn.visible = can_cash_out
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 
@@ -88,8 +99,8 @@ func _build_ui() -> void:
 
 	var card := PanelContainer.new()
 	card.set_anchors_preset(Control.PRESET_CENTER)
-	card.offset_left = -220.0; card.offset_right = 220.0
-	card.offset_top = -220.0; card.offset_bottom = 220.0
+	card.offset_left = -245.0; card.offset_right = 245.0
+	card.offset_top = -255.0; card.offset_bottom = 255.0
 	var sb := StyleBoxFlat.new()
 	sb.bg_color = Color(0.11, 0.16, 0.24, 0.98)
 	sb.border_color = Color(0.24, 0.68, 0.94, 0.9)
@@ -118,6 +129,12 @@ func _build_ui() -> void:
 
 	var gs = get_node("/root/GameState")
 	_add_btn(_main_box, "Resume", func(): set_paused(false))
+	_freeplay_btn = _add_btn(_main_box, "Free Play Controls", func():
+		_main_box.visible = false
+		_freeplay_box.visible = true
+	)
+	_freeplay_btn.modulate = Color(0.55, 0.94, 0.80)
+	_freeplay_btn.visible = bool(gs.free_play)
 	_cash_out_btn = _add_btn(_main_box, "Finish & Cash Out", func(): cash_out_requested.emit())
 	_cash_out_btn.visible = false
 	_add_btn(_main_box, "Options", func():
@@ -145,6 +162,102 @@ func _build_ui() -> void:
 	_options_box.add_child(inv)
 	_add_btn(_options_box, "Back", func():
 		_options_box.visible = false
+		_main_box.visible = true
+	)
+
+	# Live Free Play Controls submenu (Time Limit, Reset Timer, All Max Upgrades, Bot, Vision!)
+	_freeplay_box = VBoxContainer.new()
+	_freeplay_box.visible = false
+	_freeplay_box.add_theme_constant_override("separation", 9)
+	stack.add_child(_freeplay_box)
+
+	var fp_title := Label.new()
+	fp_title.text = "FREE PLAY CONTROLS"
+	fp_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	fp_title.add_theme_font_size_override("font_size", 16)
+	fp_title.add_theme_color_override("font_color", Color(0.55, 0.94, 0.80))
+	_freeplay_box.add_child(fp_title)
+
+	var time_row := HBoxContainer.new()
+	_freeplay_box.add_child(time_row)
+	var t_lbl := Label.new(); t_lbl.text = "Time Limit:"; t_lbl.custom_minimum_size = Vector2(120, 0)
+	time_row.add_child(t_lbl)
+	var time_opt := OptionButton.new()
+	time_opt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var t_vals := [0.0, 300.0, 900.0, 1500.0, 2100.0]
+	for tl in ["Untimed", "5:00", "15:00", "25:00", "35:00"]:
+		time_opt.add_item(tl)
+	time_opt.item_selected.connect(func(i):
+		if _hud: _hud.call("set_time_limit_live", t_vals[i])
+	)
+	time_row.add_child(time_opt)
+
+	_add_btn(_freeplay_box, "Reset Elapsed Timer", func():
+		if _hud: _hud.call("reset_timer_live")
+	)
+
+	var upg_chk := CheckBox.new()
+	upg_chk.text = "All Max Upgrades (incl. Scrub Mop)"
+	upg_chk.button_pressed = bool(gs.free_play_max_upgrades)
+	upg_chk.toggled.connect(func(on):
+		gs.free_play_max_upgrades = on
+		gs.upgrades_changed.emit()
+		if _hud: _hud.call("refresh_tool_bar")
+	)
+	_freeplay_box.add_child(upg_chk)
+
+	var bot_chk := CheckBox.new()
+	bot_chk.text = "Auto-Clean Bot Active (T)"
+	bot_chk.button_pressed = bool(gs.bot_active)
+	bot_chk.toggled.connect(func(on):
+		gs.bot_active = on
+		if _hud: _hud.call("_update_bot_button")
+	)
+	_freeplay_box.add_child(bot_chk)
+
+	var bspd_row := HBoxContainer.new()
+	_freeplay_box.add_child(bspd_row)
+	var bs_lbl := Label.new(); bs_lbl.text = "Bot Speed:"; bs_lbl.custom_minimum_size = Vector2(120, 0)
+	bspd_row.add_child(bs_lbl)
+	var bspd_opt := OptionButton.new()
+	bspd_opt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var bs_vals := [1.0, 1.5, 2.2]
+	for bl in ["1.0x Normal", "1.5x Fast", "2.2x Turbo"]:
+		bspd_opt.add_item(bl)
+	bspd_opt.selected = 0
+	bspd_opt.item_selected.connect(func(i): gs.bot_speed = bs_vals[i])
+	bspd_row.add_child(bspd_opt)
+
+	var vis_row := HBoxContainer.new()
+	_freeplay_box.add_child(vis_row)
+	var v_lbl := Label.new(); v_lbl.text = "Clean-o-Vision:"; v_lbl.custom_minimum_size = Vector2(120, 0)
+	vis_row.add_child(v_lbl)
+	var vis_opt := OptionButton.new()
+	vis_opt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	for vl in ["Off", "Thermal", "Wireframe"]:
+		vis_opt.add_item(vl)
+	vis_opt.item_selected.connect(func(i):
+		if _hud: _hud.call("set_vision_mode", i)
+	)
+	vis_row.add_child(vis_opt)
+
+	var pal_row := HBoxContainer.new()
+	_freeplay_box.add_child(pal_row)
+	var p_lbl := Label.new(); p_lbl.text = "Vision Color:"; p_lbl.custom_minimum_size = Vector2(120, 0)
+	pal_row.add_child(p_lbl)
+	var pal_opt := OptionButton.new()
+	pal_opt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	for p in gs.VISION_PALETTES:
+		pal_opt.add_item(str(p["name"]))
+	pal_opt.selected = int(gs.vision_palette)
+	pal_opt.item_selected.connect(func(i):
+		gs.set_option_vision_palette(i)
+		if _hud: _hud.call("set_vision_mode", int(_hud.call("get_vision_mode")))
+	)
+	pal_row.add_child(pal_opt)
+
+	_add_btn(_freeplay_box, "Back", func():
+		_freeplay_box.visible = false
 		_main_box.visible = true
 	)
 

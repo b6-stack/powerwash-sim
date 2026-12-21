@@ -20,6 +20,7 @@ var _dirt_opt: OptionButton
 var _time_opt: OptionButton
 var _seed_edit: LineEdit
 var _free_play_chk: CheckBox
+var _bot_chk: CheckBox
 
 # Option controls
 var _vol_slider: HSlider
@@ -332,10 +333,17 @@ func _build_procedural_tab() -> void:
 
 	form.add_child(_mk_label("Free Play:"))
 	_free_play_chk = CheckBox.new()
-	_free_play_chk.text = "Unlock ALL max upgrades & Mop (Untimed, no cash)"
+	_free_play_chk.text = "Unlock ALL max upgrades & Mop (Live options in-game, no cash)"
 	_free_play_chk.button_pressed = false
-	_free_play_chk.add_theme_font_size_override("font_size", 16)
+	_free_play_chk.add_theme_font_size_override("font_size", 15)
 	form.add_child(_free_play_chk)
+
+	form.add_child(_mk_label("Auto-Clean Bot:"))
+	_bot_chk = CheckBox.new()
+	_bot_chk.text = "Let the bot play for you (toggle ON/OFF anytime with T)"
+	_bot_chk.button_pressed = false
+	_bot_chk.add_theme_font_size_override("font_size", 15)
+	form.add_child(_bot_chk)
 
 	var gen_btn := Button.new()
 	gen_btn.text = "Generate & Start Job"
@@ -346,7 +354,7 @@ func _build_procedural_tab() -> void:
 	vb.add_child(gen_btn)
 
 	var hint := Label.new()
-	hint.text = "Controls: WASD Move  •  Mouse/Touch Look  •  Click/Space Spray  •  1/2/3/4 Tools (Washer / Bucket / Soap / Mop)  •  V Clean-o-Vision  •  B Swap Mode  •  C Vision Color  •  Q/E Nozzle  •  R Fan  •  Esc Pause"
+	hint.text = "Controls: WASD Move  •  Mouse/Touch Look  •  Click/Space Spray  •  1/2/3/4 Tools  •  V Clean-o-Vision  •  B Swap  •  C Color  •  T Bot (Free Play/Demo)  •  Q/E Nozzle  •  R Fan  •  Esc Pause"
 	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	hint.add_theme_font_size_override("font_size", 13)
 	hint.add_theme_color_override("font_color", Color(0.62, 0.74, 0.86))
@@ -594,7 +602,8 @@ func _on_generate_pressed() -> void:
 		seed_val,
 		scales[_size_opt.selected],
 		pools[_pool_opt.selected],
-		_free_play_chk.button_pressed if _free_play_chk else false
+		_free_play_chk.button_pressed if _free_play_chk else false,
+		_bot_chk.button_pressed if _bot_chk else false
 	)
 
 

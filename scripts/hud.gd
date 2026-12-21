@@ -37,6 +37,7 @@ var _menu_button: Button
 var _vision_button: Button
 var _vision_swap_button: Button
 var _vision_color_button: Button
+var _bot_button: Button
 var _vignette_rect: ColorRect
 var _vignette_mat: ShaderMaterial
 var _vision_mode: int = 0 # 0: Off, 1: Soft Thermal, 2: Wireframe
@@ -128,6 +129,7 @@ func _setup_pause_menu() -> void:
 	_pause_menu = PAUSE_MENU_SCRIPT.new()
 	_pause_menu.name = "PauseMenu"
 	_pause_menu.cash_out_requested.connect(_finish_job.bind("JOB COMPLETE"))
+	_pause_menu.set_hud(self)
 	add_child(_pause_menu)
 
 
@@ -235,6 +237,25 @@ func _setup_extra_hud() -> void:
 	_vision_color_button.visible = false
 	_vision_color_button.pressed.connect(cycle_vision_palette)
 	top_safe.add_child(_vision_color_button)
+
+	# Auto-Clean Bot toggle (visible in Free Play or when Bot Demo was checked on Procedural tab)
+	var show_bot := false
+	if has_node("/root/GameState"):
+		var gs = get_node("/root/GameState")
+		show_bot = bool(gs.free_play) or bool(gs.bot_mode)
+	_bot_button = Button.new()
+	_bot_button.name = "BotButton"
+	_bot_button.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	_bot_button.offset_left = -456.0
+	_bot_button.offset_right = -324.0
+	_bot_button.offset_top = 2.0
+	_bot_button.offset_bottom = 44.0
+	_bot_button.focus_mode = Control.FOCUS_NONE
+	_bot_button.add_theme_font_size_override("font_size", 14)
+	_bot_button.visible = show_bot
+	_bot_button.pressed.connect(toggle_bot)
+	top_safe.add_child(_bot_button)
+	_update_bot_button()
 
 	# Tool selector bar centered along bottom edge (Washer / Bucket / Soap / Mop)
 	var tool_bar := HBoxContainer.new()
@@ -351,6 +372,53 @@ func cycle_vision_palette() -> void:
 	set_vision_mode(_vision_mode)
 
 
+func toggle_bot() -> void:
+	if not has_node("/root/GameState"):
+		return
+	var gs = get_node("/root/GameState")
+	if not (bool(gs.free_play) or bool(gs.bot_mode)):
+		return
+	gs.bot_active = not bool(gs.bot_active)
+	if not gs.bot_active and _player:
+		_player.set_spraying(false)
+	_update_bot_button()
+
+
+func _update_bot_button() -> void:
+	if _bot_button == null or not has_node("/root/GameState"):
+		return
+	var gs = get_node("/root/GameState")
+	var on := bool(gs.bot_active)
+	_bot_button.text = "Bot: ON (T)" if on else "Bot: Off (T)"
+	_bot_button.modulate = Color(0.55, 0.96, 0.68) if on else Color(1.0, 1.0, 1.0)
+
+
+func refresh_tool_bar() -> void:
+	var mop_unlocked := false
+	if has_node("/root/GameState"):
+		mop_unlocked = get_node("/root/GameState").is_mop_unlocked()
+	if _tool_buttons.size() >= 4:
+		_tool_buttons[3].text = "4: Mop" if mop_unlocked else "4: Mop (Shop)"
+		_tool_buttons[3].disabled = not mop_unlocked
+	if not mop_unlocked and _player and _current_tool == 3:
+		_player.select_tool(0)
+
+
+func set_time_limit_live(limit_sec: float) -> void:
+	if has_node("/root/GameState"):
+		get_node("/root/GameState").time_limit = maxf(0.0, limit_sec)
+	_update_timer_display()
+
+
+func reset_timer_live() -> void:
+	_elapsed_sec = 0.0
+	_update_timer_display()
+
+
+func get_vision_mode() -> int:
+	return _vision_mode
+
+
 func set_vision_mode(mode: int) -> void:
 	_vision_mode = clampi(mode, 0, 2)
 	for s in _surfaces:
@@ -446,14 +514,16 @@ func _update_timer_display() -> void:
 	var pay := 250
 	var v_mult := 3.0
 	var is_fp := false
+	var is_bot := false
 	if has_node("/root/GameState"):
 		var gs = get_node("/root/GameState")
 		limit = float(gs.time_limit)
 		is_fp = bool(gs.free_play)
+		is_bot = bool(gs.bot_mode)
 		pay = int(round(float(gs.base_pay) * _get_clean_ratio()))
 		v_mult = gs.get_vision_time_mult()
 	var badge := ("  [%.1fx]" % v_mult) if _vision_mode > 0 else ""
-	var pay_txt := "FREE PLAY" if is_fp else ("$%d" % pay)
+	var pay_txt := "FREE PLAY" if is_fp else ("BOT DEMO" if is_bot else ("$%d" % pay))
 	if limit > 0.0:
 		var rem := maxf(0.0, limit - _elapsed_sec)
 		_timer_label.text = "%d:%02d  •  %s%s" % [int(rem) / 60, int(rem) % 60, pay_txt, badge]
@@ -496,6 +566,10 @@ func _input(event: InputEvent) -> void:
 			return
 		elif ke.keycode == KEY_C and _vision_mode > 0:
 			cycle_vision_palette()
+			get_viewport().set_input_as_handled()
+			return
+		elif ke.keycode == KEY_T:
+			toggle_bot()
 			get_viewport().set_input_as_handled()
 			return
 	if event is InputEventScreenTouch:
@@ -568,6 +642,8 @@ func _is_ui_button_at(pos: Vector2) -> bool:
 	if _vision_swap_button and _vision_swap_button.visible and _vision_swap_button.get_global_rect().has_point(pos):
 		return true
 	if _vision_color_button and _vision_color_button.visible and _vision_color_button.get_global_rect().has_point(pos):
+		return true
+	if _bot_button and _bot_button.visible and _bot_button.get_global_rect().has_point(pos):
 		return true
 	for tb in _tool_buttons:
 		if tb.visible and tb.get_global_rect().has_point(pos):

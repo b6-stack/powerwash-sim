@@ -205,6 +205,65 @@ func get_clean_ratio() -> float:
 	return clampf(float(_cleaned_count) / float(_total_pixels), 0.0, 1.0)
 
 
+func get_dirty_world_point(prefer_pos: Vector3) -> Vector3:
+	## Returns a real remaining dirty world-space point on this surface so the Auto-Clean Bot
+	## actively hunts down uncleaned patches instead of blindly spraying already-clean areas!
+	if is_completed or _mdt == null or _mask_image == null or _tri_count <= 0:
+		return global_position
+	var res := mask_resolution
+	var step := maxi(1, res / 14)
+	var best_pt := Vector3.ZERO
+	var best_d := INF
+	var found := false
+	# Sample triangle centroids against the actual mask image (fast & exact!)
+	var tri_step := maxi(1, _tri_count / 24)
+	for f in range(0, _tri_count, tri_step):
+		var i0 := _mdt.get_face_vertex(f, 0)
+		var i1 := _mdt.get_face_vertex(f, 1)
+		var i2 := _mdt.get_face_vertex(f, 2)
+		var uv0 := _mdt.get_vertex_uv(i0)
+		var uv1 := _mdt.get_vertex_uv(i1)
+		var uv2 := _mdt.get_vertex_uv(i2)
+		var v0 := _mdt.get_vertex(i0)
+		var v1 := _mdt.get_vertex(i1)
+		var v2 := _mdt.get_vertex(i2)
+		# Check 4 barycentric spots per sampled triangle
+		for bc in [Vector3(0.333, 0.333, 0.334), Vector3(0.7, 0.15, 0.15), Vector3(0.15, 0.7, 0.15), Vector3(0.15, 0.15, 0.7)]:
+			var uv_p: Vector2 = uv0 * bc.x + uv1 * bc.y + uv2 * bc.z
+			var px := clampi(int(uv_p.x * float(res)), 0, res - 1)
+			var py := clampi(int(uv_p.y * float(res)), 0, res - 1)
+			if _mask_image.get_pixel(px, py).r < 0.85:
+				var wp := to_global(v0 * bc.x + v1 * bc.y + v2 * bc.z)
+				var d := wp.distance_squared_to(prefer_pos)
+				if d < best_d:
+					best_d = d
+					best_pt = wp
+					found = true
+	if found:
+		return best_pt
+	# Fine grid fallback across the mask image for the last 1% specks!
+	for gy in range(0, res, step):
+		for gx in range(0, res, step):
+			if _mask_image.get_pixel(gx, gy).r < 0.85:
+				var target_uv := Vector2((float(gx) + 0.5) / float(res), (float(gy) + 0.5) / float(res))
+				var uv_best_d := INF
+				var uv_best_wp := global_position
+				for f in range(_tri_count):
+					var i0 := _mdt.get_face_vertex(f, 0)
+					var i1 := _mdt.get_face_vertex(f, 1)
+					var i2 := _mdt.get_face_vertex(f, 2)
+					var uv0 := _mdt.get_vertex_uv(i0)
+					var uv1 := _mdt.get_vertex_uv(i1)
+					var uv2 := _mdt.get_vertex_uv(i2)
+					var cuv := (uv0 + uv1 + uv2) / 3.0
+					var dd := cuv.distance_squared_to(target_uv)
+					if dd < uv_best_d:
+						uv_best_d = dd
+						uv_best_wp = to_global((_mdt.get_vertex(i0) + _mdt.get_vertex(i1) + _mdt.get_vertex(i2)) / 3.0)
+				return uv_best_wp
+	return global_position
+
+
 func apply_spray_world(world_pos: Vector3, world_normal: Vector3, world_radius: float, strength: float) -> void:
 	## Exact per-face Jacobian world-space brush: a 0.2m spray is truly 0.2m x 0.2m circular
 	## on a 27m floor, a 24m x 2.7m wall, a tall pillar, or a chair leg — zero stretching!

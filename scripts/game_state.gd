@@ -3,7 +3,7 @@ extends Node
 ## Global game state, persistent options, bankroll, scoring, and job configuration.
 
 const SAVE_PATH := "user://powerwash_save.cfg"
-const APP_VERSION := "v0.9.6"
+const APP_VERSION := "v0.9.7"
 
 const VISION_PALETTES := [
 	{
@@ -175,6 +175,10 @@ var vision_palette: int = 0 # 0: Soft Blue, 1: Mint Sage, 2: Warm Sand
 # Active job configuration
 var mode: String = "fixed" # "fixed" | "procedural"
 var free_play: bool = false # Temporary all-max-upgrades sandbox mode (no cash payout)
+var free_play_max_upgrades: bool = true # Toggleable live inside Pause Menu during Free Play
+var bot_mode: bool = false # Started with Auto-Clean Bot enabled (disables career cash payout)
+var bot_active: bool = false # Live ON/OFF toggle for the autonomous cleaning bot
+var bot_speed: float = 1.0 # 1.0x / 1.5x / 2.2x multiplier for Bot move/turn speed
 var current_level_id: String = "backyard"
 var current_title: String = "Backyard Patio & House"
 var proc_theme: String = "office_courtyard"
@@ -337,6 +341,9 @@ func start_fixed_level(level_id: String) -> void:
 		if lv["id"] == level_id:
 			mode = "fixed"
 			free_play = false
+			free_play_max_upgrades = true
+			bot_mode = false
+			bot_active = false
 			current_level_id = lv["id"]
 			current_title = lv["title"]
 			proc_theme = lv["theme"]
@@ -351,7 +358,7 @@ func start_fixed_level(level_id: String) -> void:
 			return
 
 
-func start_procedural_level(theme: String, density: float, dirt_level: float, limit_sec: float, seed_val: int, scale_mult: float = 1.5, pool_mode: String = "auto", is_free_play: bool = false) -> void:
+func start_procedural_level(theme: String, density: float, dirt_level: float, limit_sec: float, seed_val: int, scale_mult: float = 1.5, pool_mode: String = "auto", is_free_play: bool = false, enable_bot: bool = false) -> void:
 	var themes := ["office_courtyard", "city_alley", "restaurant_exterior", "backyard"]
 	if theme == "random" or theme == "":
 		var rng := RandomNumberGenerator.new()
@@ -365,6 +372,9 @@ func start_procedural_level(theme: String, density: float, dirt_level: float, li
 
 	mode = "procedural"
 	free_play = is_free_play
+	free_play_max_upgrades = is_free_play
+	bot_mode = enable_bot
+	bot_active = enable_bot
 	current_level_id = "proc_%s_%d" % [theme, seed_val]
 	proc_theme = theme
 	proc_seed = seed_val
@@ -397,8 +407,8 @@ func start_procedural_level(theme: String, density: float, dirt_level: float, li
 		"restaurant_exterior": "Restaurant Patio",
 		"backyard": "Backyard Estate",
 	}
-	current_title = "Procedural %s #%d%s" % [theme_labels.get(theme, theme), seed_val % 1000, " (Free Play)" if is_free_play else ""]
-	base_pay = 0 if is_free_play else int(round(300.0 * density * (0.7 + 0.3 * proc_scale) * (0.75 + 0.25 * dirt_level) * (1.2 if limit_sec > 0.0 else 1.0)))
+	current_title = "Procedural %s #%d%s" % [theme_labels.get(theme, theme), seed_val % 1000, " (Free Play)" if is_free_play else (" (Bot Demo)" if enable_bot else "")]
+	base_pay = 0 if (is_free_play or enable_bot) else int(round(300.0 * density * (0.7 + 0.3 * proc_scale) * (0.75 + 0.25 * dirt_level) * (1.2 if limit_sec > 0.0 else 1.0)))
 	_transition_to_scene("res://scenes/procedural_level.tscn", "Generating %s..." % current_title)
 
 
@@ -414,6 +424,9 @@ func restart_current_level() -> void:
 
 func return_to_menu() -> void:
 	free_play = false
+	free_play_max_upgrades = true
+	bot_mode = false
+	bot_active = false
 	_transition_to_scene("res://scenes/start_menu.tscn", "Returning to Menu...")
 
 
@@ -450,7 +463,7 @@ func calculate_reward(clean_ratio: float, elapsed_sec: float, limit_sec: float, 
 
 
 func record_job_result(reward: Dictionary) -> void:
-	if free_play:
+	if free_play or bot_mode:
 		return
 	var cash := int(reward.get("total_cash", 0))
 	var score := int(reward.get("score", 0))
@@ -464,7 +477,7 @@ func record_job_result(reward: Dictionary) -> void:
 
 
 func get_upgrade_level(id: String) -> int:
-	if free_play:
+	if free_play and free_play_max_upgrades:
 		for item in STORE_ITEMS:
 			if item["id"] == id:
 				return int(item["max_level"])
