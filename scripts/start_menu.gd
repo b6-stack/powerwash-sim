@@ -326,10 +326,33 @@ func _build_procedural_tab() -> void:
 	form.add_child(_time_opt)
 
 	form.add_child(_mk_label("Seed (optional):"))
+	var seed_row := HBoxContainer.new()
+	seed_row.add_theme_constant_override("separation", 8)
 	_seed_edit = LineEdit.new()
-	_seed_edit.placeholder_text = "Leave blank for random"
-	_seed_edit.custom_minimum_size = Vector2(300, 42)
-	form.add_child(_seed_edit)
+	_seed_edit.placeholder_text = "e.g. 482193 (blank = random)"
+	_seed_edit.text = str(randi_range(100000, 999999))
+	_seed_edit.virtual_keyboard_type = LineEdit.KEYBOARD_TYPE_NUMBER
+	_seed_edit.max_length = 9
+	_seed_edit.custom_minimum_size = Vector2(210, 42)
+	_seed_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_seed_edit.text_changed.connect(func(new_text: String):
+		var clean := ""
+		for i in range(new_text.length()):
+			var ch := new_text[i]
+			if ch >= "0" and ch <= "9":
+				clean += ch
+		if clean != new_text:
+			var caret := _seed_edit.caret_column
+			_seed_edit.text = clean
+			_seed_edit.caret_column = clampi(caret - (new_text.length() - clean.length()), 0, clean.length())
+	)
+	seed_row.add_child(_seed_edit)
+	var roll_btn := Button.new()
+	roll_btn.text = "Random"
+	roll_btn.custom_minimum_size = Vector2(88, 42)
+	roll_btn.pressed.connect(func(): _seed_edit.text = str(randi_range(100000, 999999)))
+	seed_row.add_child(roll_btn)
+	form.add_child(seed_row)
 
 	form.add_child(_mk_label("Free Play:"))
 	_free_play_chk = CheckBox.new()
@@ -600,7 +623,8 @@ func _on_generate_pressed() -> void:
 	var times := [-1.0, 0.0, 900.0, 1500.0, 2100.0]
 
 	var seed_txt := _seed_edit.text.strip_edges()
-	var seed_val := seed_txt.to_int() if seed_txt.is_valid_int() else 0
+	var seed_val := seed_txt.to_int() if seed_txt.is_valid_int() and seed_txt.to_int() > 0 else randi_range(100000, 999999)
+	_seed_edit.text = str(seed_val)
 	var gs = get_node("/root/GameState")
 	gs.start_procedural_level(
 		themes[_theme_opt.selected],

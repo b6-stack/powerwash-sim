@@ -17,10 +17,10 @@ enum ToolType { WASHER = 0, BUCKET = 1, FOAM = 2, MOP = 3 }
 const TOOL_NAMES := ["Pressure Washer", "Water Bucket", "Soap Foam", "Scrub Mop"]
 
 const NOZZLES := [
-	{"name": "0° Pinpoint", "world_radius": 0.075, "strength": 0.98, "spread_deg": 0.4, "rays": 1, "range": 10.5, "falloff_exp": 0.7, "min_falloff": 0.42, "tightness": 0.96, "pitch_hz": 1.45, "color": Color(0.95, 0.28, 0.24)},
-	{"name": "15° Narrow", "world_radius": 0.115, "strength": 0.80, "spread_deg": 1.6, "rays": 3, "range": 8.8, "falloff_exp": 1.35, "min_falloff": 0.24, "tightness": 0.76, "pitch_hz": 1.18, "color": Color(0.96, 0.78, 0.20)},
-	{"name": "25° Medium", "world_radius": 0.160, "strength": 0.58, "spread_deg": 2.8, "rays": 4, "range": 7.4, "falloff_exp": 2.0, "min_falloff": 0.12, "tightness": 0.54, "pitch_hz": 0.96, "color": Color(0.28, 0.84, 0.42)},
-	{"name": "40° Wide", "world_radius": 0.420, "strength": 0.40, "spread_deg": 9.6, "rays": 9, "range": 5.8, "falloff_exp": 2.8, "min_falloff": 0.05, "tightness": 0.28, "pitch_hz": 0.76, "color": Color(0.92, 0.95, 0.98)},
+	{"name": "0° Pinpoint", "world_radius": 0.088, "strength": 1.00, "spread_deg": 0.4, "rays": 1, "range": 10.5, "falloff_exp": 0.65, "min_falloff": 0.48, "tightness": 0.96, "pitch_hz": 1.45, "color": Color(0.95, 0.28, 0.24)},
+	{"name": "15° Narrow", "world_radius": 0.148, "strength": 0.92, "spread_deg": 1.8, "rays": 3, "range": 9.2, "falloff_exp": 1.05, "min_falloff": 0.34, "tightness": 0.76, "pitch_hz": 1.18, "color": Color(0.96, 0.78, 0.20)},
+	{"name": "25° Medium", "world_radius": 0.230, "strength": 0.78, "spread_deg": 3.4, "rays": 5, "range": 8.0, "falloff_exp": 1.45, "min_falloff": 0.24, "tightness": 0.54, "pitch_hz": 0.96, "color": Color(0.28, 0.84, 0.42)},
+	{"name": "40° Wide", "world_radius": 0.480, "strength": 0.56, "spread_deg": 9.6, "rays": 9, "range": 6.4, "falloff_exp": 1.85, "min_falloff": 0.14, "tightness": 0.28, "pitch_hz": 0.76, "color": Color(0.92, 0.95, 0.98)},
 ]
 
 @export var move_speed: float = 4.2
@@ -76,6 +76,7 @@ var _bot_last_pos: Vector3 = Vector3.ZERO
 var _bot_stall_t: float = 0.0
 var _bot_last_ratio: float = 0.0
 var _bot_skip: Dictionary = {} # instance_id -> remaining cooldown seconds
+var _bot_skip_count: Dictionary = {} # instance_id -> progressive skip counter
 var _bot_sweep_t: float = 0.0
 var _bot_queue: Array[CleanableSurface] = []
 var _bot_orbit_angle: float = 0.0
@@ -1171,7 +1172,7 @@ func _step_bot(delta: float) -> void:
 						_bot_ring[_bot_ring_goal_slot]["tried"] = true
 					_bot_view_stall_t = 0.0
 					if not _plan_next_ring_view(_bot_target):
-						_bot_skip[_bot_target.get_instance_id()] = 12.0
+						_bot_defer_target(_bot_target)
 						_bot_target = null
 						_bot_stall_t = 0.0
 						set_spraying(false)
@@ -1192,15 +1193,15 @@ func _step_bot(delta: float) -> void:
 			_bot_spray_hold_t = 0.0
 			set_spraying(false)
 			if not _plan_next_ring_view(_bot_target):
-				# No remaining dirty faces are visible from ANY navigable 360° angle right now — defer far back!
-				_bot_skip[_bot_target.get_instance_id()] = 60.0
+				# No remaining dirty faces are visible right now — progressive defer so rest of level cleans first!
+				_bot_defer_target(_bot_target)
 				_bot_target = null
 				_bot_stall_t = 0.0
 				return
 			if _bot_stall_t >= 5.5:
 				toggle_fan_orientation()
 	elif _bot_stall_t >= 12.0:
-		_bot_skip[_bot_target.get_instance_id()] = 60.0
+		_bot_defer_target(_bot_target)
 		_bot_target = null
 		_bot_stall_t = 0.0
 		set_spraying(false)
@@ -1211,21 +1212,18 @@ func _step_bot(delta: float) -> void:
 		select_tool(ToolType.WASHER)
 	var eye := camera.global_position if camera else (global_position + Vector3(0, 1.55, 0))
 	var dist_to_tgt := eye.distance_to(_bot_target_pos)
-	# Efficiency-calibrated smart nozzle selection (based on real falloff curves at base stats!):
-	#   40° Wide drops to 0.12 power at 2.0m — ONLY use it up close (<1.65m) on big walls/floors!
-	#   25° Medium is optimal at 1.65-2.3m on wide surfaces.
-	#   15° Narrow (0.51-0.62 power) is the pro workhorse for props, slats, legs, and >2.3m!
+	# Efficiency-calibrated smart nozzle selection matched to tuned base NOZZLES falloff curves:
 	var is_detailed := _bot_target.is_slat_or_detailed()
 	var is_flat_wide_low: bool = (obj_sz.y <= 0.14 and maxf(obj_sz.x, obj_sz.z) >= 0.45)
 	var is_thin_or_low: bool = (not is_huge_surface) and (not is_flat_wide_low) and (obj_rad < 0.24)
 	var desired_nozzle := 1 # 15° Narrow default workhorse
 	if (_bot_view_stall_t >= 1.5 or cur_ratio >= 0.92) and obj_rad >= 0.14 and not is_detailed:
 		desired_nozzle = 0 # 0° Pinpoint for stubborn final specks on solid parts
-	elif (is_huge_surface or is_flat_wide_low) and dist_to_tgt <= 1.65 and cur_ratio < 0.80:
-		desired_nozzle = 3 # 40° Wide (strong only up close!)
-	elif (is_huge_surface or is_flat_wide_low) and dist_to_tgt <= 2.30 and cur_ratio < 0.82:
-		desired_nozzle = 2 # 25° Medium
-	elif is_thin_or_low or is_detailed or dist_to_tgt > 2.30 or cur_ratio >= 0.80:
+	elif (is_huge_surface or is_flat_wide_low) and dist_to_tgt <= 2.25 and cur_ratio < 0.80:
+		desired_nozzle = 3 # 40° Wide (strong & fast up to 2.25m on wide surfaces!)
+	elif (is_huge_surface or is_flat_wide_low) and dist_to_tgt <= 3.10 and cur_ratio < 0.84:
+		desired_nozzle = 2 # 25° Medium (great 5-ray balance!)
+	elif is_thin_or_low or is_detailed or dist_to_tgt > 3.10 or cur_ratio >= 0.80:
 		desired_nozzle = 1 # 15° Narrow (3-ray high-pressure workhorse!)
 	if _nozzle_idx != desired_nozzle:
 		_nozzle_idx = desired_nozzle
@@ -1549,6 +1547,15 @@ func _build_ring_arc_path(from_slot: int, to_slot: int) -> Array[int]:
 		return ccw
 	# If both arcs have a tiny obstacle gap, go directly to the valid goal node
 	return [to_slot]
+
+
+func _bot_defer_target(surf: CleanableSurface) -> void:
+	if surf == null or not is_instance_valid(surf):
+		return
+	var id := surf.get_instance_id()
+	var cnt := int(_bot_skip_count.get(id, 0)) + 1
+	_bot_skip_count[id] = cnt
+	_bot_skip[id] = 90.0 if cnt == 1 else (240.0 if cnt == 2 else 900.0)
 
 
 func _bot_is_floor_surface(s: CleanableSurface, sz: Vector3) -> bool:
