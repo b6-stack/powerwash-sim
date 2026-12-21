@@ -430,11 +430,18 @@ func bake_reachability(use_physics_probe: bool = true) -> Dictionary:
 
 		# Geometric filter: buried floor-touching bottoms, low undersides (<0.36m),
 		# downward slat undersides (<1.25m), ultra-low <=6.5cm ground-hugging stone/mat rims,
-		# and tiny chamfered bevel strips on mesh_shape==3 (check LOCAL normal so rotated bevel boxes
-		# like Awning Stripes & Lounger Backrests are caught cleanly too!)
+		# tiny chamfered bevel strips (LOCAL normal so rotated bevel boxes are caught!),
+		# and buried 40cm end-caps on long thin perimeter walls (fixed Estate Wall stuck at 49.8%!).
 		var ln := _tri_local_n[f]
 		var is_tiny_bevel := (mesh_shape == 3 and maxf(absf(ln.x), maxf(absf(ln.y), absf(ln.z))) < 0.92)
-		var buried_bottom := is_tiny_bevel or (wn.y < -0.65 and wc.y <= 0.16) or (wn.y < -0.78 and wc.y <= 0.36) or (mesh_shape == 4 and wn.y < -0.65 and wc.y <= 1.25) or (absf(wn.y) < 0.35 and wc.y <= 0.065)
+		var is_wall_endcap := false
+		if mesh != null:
+			var ws := mesh.get_aabb().size
+			if maxf(ws.x, ws.z) >= 4.0 and minf(ws.x, ws.z) <= 0.65 and ws.y >= 1.5:
+				var end_on_x := ws.x >= ws.z and absf(ln.x) > 0.85
+				var end_on_z := ws.z > ws.x and absf(ln.z) > 0.85
+				is_wall_endcap = end_on_x or end_on_z
+		var buried_bottom := is_tiny_bevel or is_wall_endcap or (wn.y < -0.65 and wc.y <= 0.16) or (wn.y < -0.78 and wc.y <= 0.36) or (mesh_shape == 4 and wn.y < -0.65 and wc.y <= 1.25) or (absf(wn.y) < 0.35 and wc.y <= 0.065)
 		if buried_bottom:
 			skipped_faces += 1
 			continue

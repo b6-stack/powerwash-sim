@@ -1157,18 +1157,19 @@ func _step_bot(delta: float) -> void:
 				if not n_is_floor and not n_is_wall and float(nb["radius"]) <= 4.5:
 					_build_bot_ring_map(_bot_target)
 					_plan_next_ring_view(_bot_target)
-				# Wide horizontal fan for Walls/Floors/Wide Props; Vertical fan for tall skinny posts/legs/trim strips!
-				var is_tall_thin: bool = (nsz.y >= maxf(nsz.x, nsz.z) * 1.6 and minf(nsz.x, nsz.z) <= 0.45 and nsz.y >= 0.35)
-				var want_v: bool = is_tall_thin
+				# Fan orientation tuned directly from player demo (user://bot_demo.jsonl, 128s / 1841 samples):
+				#   Walls (85%), Slats/Shrubs/Props/Posts (100%) -> VERTICAL fan for blazing-fast lateral sweeps!
+				#   Floors (79%), Glass (61%) -> HORIZONTAL fan!
+				var want_v: bool = (not n_is_floor) and (not _bot_target.is_glass)
 				if _fan_vertical != want_v:
 					_fan_vertical = want_v
 					_apply_nozzle_visuals()
 					fan_orientation_changed.emit(_fan_vertical)
-				# Schedule a quick Soap Foam pre-pass on thick sludge or giant dirty walls/floors!
+				# Optional Soap Foam pre-pass on thick sludge or stubborn glass (matches player demo habit!)
 				var tid := _bot_target.get_instance_id()
-				if not _bot_foam_done.has(tid) and (_bot_target.initial_thickness >= 0.45 or ((n_is_floor or n_is_wall) and _bot_target.get_clean_ratio() < 0.16)):
+				if not _bot_foam_done.has(tid) and (_bot_target.initial_thickness >= 0.45 or (_bot_target.is_glass and _bot_target.get_clean_ratio() < 0.25)):
 					_bot_foam_done[tid] = true
-					_bot_foam_t = 1.35
+					_bot_foam_t = 1.15
 				if n_is_floor or n_is_wall:
 					_bot_wall_norm = Vector3.ZERO
 					if n_is_wall:
@@ -1293,19 +1294,18 @@ func _step_bot(delta: float) -> void:
 		select_tool(ToolType.WASHER)
 	var eye := camera.global_position if camera else (global_position + Vector3(0, 1.55, 0))
 	var dist_to_tgt := eye.distance_to(_bot_target_pos)
-	# Efficiency-calibrated smart nozzle selection matched to tuned base NOZZLES falloff curves:
+	# Demo-calibrated nozzle policy (player used 40° Wide 94.8% of the time across walls/floors/glass/props!):
+	#   Keep 40° Wide as the primary sweeping nozzle everywhere inside its 5.0m range;
+	#   drop to 15° Narrow / 0° Pinpoint ONLY for stubborn final specks (>=90%) or stalls!
 	var is_detailed := _bot_target.is_slat_or_detailed()
-	var is_flat_wide_low: bool = (obj_sz.y <= 0.14 and maxf(obj_sz.x, obj_sz.z) >= 0.45)
-	var is_thin_or_low: bool = (not is_huge_surface) and (not is_flat_wide_low) and (obj_rad < 0.24)
-	var desired_nozzle := 1 # 15° Narrow default workhorse
-	if (_bot_view_stall_t >= 1.5 or cur_ratio >= 0.92) and obj_rad >= 0.14 and not is_detailed:
+	var is_glass_t := _bot_target.is_glass
+	var desired_nozzle := 3 # 40° Wide primary workhorse (matches player demo!)
+	if (_bot_view_stall_t >= 2.2 or cur_ratio >= 0.93) and obj_rad >= 0.14 and not is_detailed and not is_glass_t:
 		desired_nozzle = 0 # 0° Pinpoint for stubborn final specks on solid parts
-	elif (is_huge_surface or is_flat_wide_low) and dist_to_tgt <= 4.5 and cur_ratio < 0.90:
-		desired_nozzle = 3 # 40° Wide (boosted on broad flat walls, floors, roofs & carpets!)
-	elif (is_huge_surface or is_flat_wide_low) and dist_to_tgt <= 5.2 and cur_ratio < 0.92:
-		desired_nozzle = 2 # 25° Medium (great 5-ray balance!)
-	elif is_thin_or_low or is_detailed or dist_to_tgt > 3.10 or cur_ratio >= 0.80:
-		desired_nozzle = 1 # 15° Narrow (3-ray high-pressure workhorse!)
+	elif (_bot_view_stall_t >= 1.6 or cur_ratio >= 0.90) or dist_to_tgt > 5.0:
+		desired_nozzle = 1 # 15° Narrow for long range or tight final cleanup
+	elif dist_to_tgt > 4.2 and not is_huge_surface:
+		desired_nozzle = 2 # 25° Medium
 	if _nozzle_idx != desired_nozzle:
 		_nozzle_idx = desired_nozzle
 		_apply_nozzle_visuals()
@@ -1363,19 +1363,19 @@ func _step_bot(delta: float) -> void:
 			_bot_orbit_moving = false
 			_bot_transit_t = 0.0
 	elif is_wall_mode:
-		# Dedicated WALL mode: parallel lateral tracking at optimal normal standoff (never orbits behind walls!)
+		# Demo-tuned WALL mode: VERTICAL fan + 3.15m standoff + brisk lateral strafe (player cleared 28m wall in 8.4s!)
 		var wall_n := _bot_wall_norm
 		if wall_n.length_squared() < 0.01:
 			var from_c := Vector3(global_position.x - obj_center.x, 0.0, global_position.z - obj_center.z)
 			wall_n = from_c.normalized() if from_c.length_squared() > 0.01 else Vector3.BACK
-		var stand_dist := 2.1 if desired_nozzle == 3 else (2.7 if desired_nozzle == 2 else 3.2)
+		var stand_dist := 3.15 if desired_nozzle == 3 else (2.9 if desired_nozzle == 2 else 3.3)
 		var goal_xz := Vector3(_bot_target_pos.x + wall_n.x * stand_dist, 0.0, _bot_target_pos.z + wall_n.z * stand_dist)
 		var to_wall_spot := Vector3(goal_xz.x - global_position.x, 0.0, goal_xz.z - global_position.z)
-		if to_wall_spot.length() > 0.35:
-			move_vec = to_wall_spot.normalized() * clampf(to_wall_spot.length() * 0.85, 0.35, 0.96)
+		if to_wall_spot.length() > 0.30:
+			move_vec = to_wall_spot.normalized() * clampf(to_wall_spot.length() * 0.95, 0.45, 1.0)
 	elif is_flat_floor:
-		# Dedicated FLOOR / CARPET mode: keep comfortable 2.1m sweep distance back from active lawn-mower row!
-		var ideal_floor := 2.1 if desired_nozzle == 3 else (2.5 if desired_nozzle == 2 else 2.9)
+		# Demo-tuned FLOOR / CARPET mode: HORIZONTAL fan + 3.6m sweep distance back from active row!
+		var ideal_floor := 3.6 if desired_nozzle == 3 else (3.0 if desired_nozzle == 2 else 3.2)
 		var flat_to := Vector3(to_tgt.x, 0.0, to_tgt.z)
 		if flat_to.length_squared() > 0.01:
 			var fwd_dir := flat_to.normalized()
@@ -1658,7 +1658,10 @@ func _bot_defer_target(surf: CleanableSurface) -> void:
 
 func _bot_is_floor_surface(s: CleanableSurface, sz: Vector3) -> bool:
 	var tl := s.surface_title.to_lower()
-	return (sz.y <= 0.25 and maxf(sz.x, sz.z) >= 2.0) or tl.find("floor") >= 0 or tl.find("carpet") >= 0 or tl.find("patio") >= 0 or tl.find("sidewalk") >= 0
+	# Narrow ledges/copings/gutters (min <= 0.85m) are wall trim, NOT floors!
+	if tl.find("coping") >= 0 or tl.find("gutter") >= 0 or tl.find("sill") >= 0 or tl.find("ledge") >= 0 or tl.find("track") >= 0:
+		return false
+	return (sz.y <= 0.25 and minf(sz.x, sz.z) > 0.85 and maxf(sz.x, sz.z) >= 2.0) or tl.find("floor") >= 0 or tl.find("carpet") >= 0 or tl.find("patio") >= 0 or tl.find("sidewalk") >= 0 or tl.find("tiles") >= 0
 
 
 func _bot_is_wall_surface(s: CleanableSurface, sz: Vector3) -> bool:
