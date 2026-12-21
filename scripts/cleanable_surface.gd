@@ -50,6 +50,7 @@ var _dirty_tex: bool = false
 var _cleaned_count: int = 0
 var _total_pixels: int = 0
 var _flash_timer: float = 0.0
+var _world_span: float = 2.0 ## Approximate meters per full UV tile for consistent world-space spray size.
 
 
 func _ready() -> void:
@@ -104,6 +105,17 @@ func _setup_mesh() -> void:
 		_mdt = MeshDataTool.new()
 		_mdt.create_from_surface(arr_mesh, 0)
 		_tri_count = _mdt.get_face_count()
+		# Estimate meters per UV axis so floors and walls clean at consistent real-world widths
+		var aabb := arr_mesh.get_aabb()
+		var max_dim := maxf(aabb.size.x, maxf(aabb.size.y, aabb.size.z))
+		if mesh_shape == 0 and box_size == Vector3.ZERO:
+			# PlaneMesh covers 100% of UV [0..1]
+			_world_span = maxf(1.0, max_dim)
+		elif is_glass:
+			_world_span = maxf(0.8, max_dim)
+		else:
+			# 3x2 box atlas covers ~2.5-3 faces across U
+			_world_span = maxf(1.0, max_dim * 2.4)
 
 
 func _setup_mask_and_material() -> void:
@@ -163,6 +175,12 @@ func get_clean_ratio() -> float:
 	if _total_pixels <= 0:
 		return 0.0
 	return clampf(float(_cleaned_count) / float(_total_pixels), 0.0, 1.0)
+
+
+func apply_spray_world(world_pos: Vector3, world_normal: Vector3, world_radius: float, strength: float) -> void:
+	## World-space brush radius (meters) converted to UV so giant floors don't get bulldozer-sized brushes.
+	var radius_uv := clampf(world_radius / maxf(0.6, _world_span), 0.008, 0.048)
+	apply_spray(world_pos, world_normal, radius_uv, strength)
 
 
 func apply_spray(world_pos: Vector3, world_normal: Vector3, radius_uv: float, strength: float) -> void:

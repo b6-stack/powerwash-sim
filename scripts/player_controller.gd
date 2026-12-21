@@ -16,10 +16,10 @@ enum ToolType { WASHER = 0, BUCKET = 1, FOAM = 2 }
 const TOOL_NAMES := ["Pressure Washer", "Water Bucket", "Soap Foam"]
 
 const NOZZLES := [
-	{"name": "0° Pinpoint", "radius_uv": 0.011, "strength": 0.98, "spread_deg": 0.4, "rays": 1, "range": 10.5, "tightness": 0.96, "pitch_hz": 1.45, "color": Color(0.95, 0.28, 0.24)},
-	{"name": "15° Narrow", "radius_uv": 0.016, "strength": 0.78, "spread_deg": 1.6, "rays": 3, "range": 9.0, "tightness": 0.76, "pitch_hz": 1.18, "color": Color(0.96, 0.78, 0.20)},
-	{"name": "25° Medium", "radius_uv": 0.022, "strength": 0.56, "spread_deg": 2.8, "rays": 4, "range": 8.0, "tightness": 0.54, "pitch_hz": 0.96, "color": Color(0.28, 0.84, 0.42)},
-	{"name": "40° Wide", "radius_uv": 0.032, "strength": 0.38, "spread_deg": 4.8, "rays": 5, "range": 6.8, "tightness": 0.28, "pitch_hz": 0.76, "color": Color(0.92, 0.95, 0.98)},
+	{"name": "0° Pinpoint", "world_radius": 0.075, "strength": 0.98, "spread_deg": 0.4, "rays": 1, "range": 10.5, "falloff_exp": 0.7, "min_falloff": 0.42, "tightness": 0.96, "pitch_hz": 1.45, "color": Color(0.95, 0.28, 0.24)},
+	{"name": "15° Narrow", "world_radius": 0.115, "strength": 0.80, "spread_deg": 1.6, "rays": 3, "range": 8.8, "falloff_exp": 1.35, "min_falloff": 0.24, "tightness": 0.76, "pitch_hz": 1.18, "color": Color(0.96, 0.78, 0.20)},
+	{"name": "25° Medium", "world_radius": 0.160, "strength": 0.58, "spread_deg": 2.8, "rays": 4, "range": 7.4, "falloff_exp": 2.0, "min_falloff": 0.12, "tightness": 0.54, "pitch_hz": 0.96, "color": Color(0.28, 0.84, 0.42)},
+	{"name": "40° Wide", "world_radius": 0.210, "strength": 0.40, "spread_deg": 4.8, "rays": 5, "range": 5.8, "falloff_exp": 2.8, "min_falloff": 0.05, "tightness": 0.28, "pitch_hz": 0.76, "color": Color(0.92, 0.95, 0.98)},
 ]
 
 @export var move_speed: float = 4.2
@@ -797,16 +797,17 @@ func _perform_spray_casts() -> void:
 	var ray_count: int = n["rays"]
 	var spread_rad := deg_to_rad(float(n["spread_deg"]))
 	var max_range: float = n["range"]
-	var radius_uv: float = n["radius_uv"]
-	var strength: float = n["strength"]
+	var base_radius: float = n["world_radius"]
+	var base_strength: float = n["strength"]
+	var falloff_exp: float = n["falloff_exp"]
+	var min_falloff: float = n["min_falloff"]
 
 	var origin := camera.global_position
 	var cam_basis := camera.global_transform.basis
 
 	for i in range(ray_count):
-		var offset := 0.0
-		if ray_count > 1:
-			offset = lerpf(-spread_rad, spread_rad, float(i) / float(ray_count - 1))
+		var t_fan := 0.0 if ray_count <= 1 else lerpf(-1.0, 1.0, float(i) / float(ray_count - 1))
+		var offset := t_fan * spread_rad
 		var local_dir := Vector3(0.0, sin(offset), -cos(offset)) if _fan_vertical else Vector3(sin(offset), 0.0, -cos(offset))
 		var dir := (cam_basis * local_dir).normalized()
 		var query := PhysicsRayQueryParameters3D.create(origin, origin + dir * max_range)
@@ -816,11 +817,21 @@ func _perform_spray_casts() -> void:
 		if hit.is_empty():
 			continue
 
+		var dist := origin.distance_to(hit["position"])
+		var dist_frac := clampf(dist / max_range, 0.0, 1.0)
+		# Stronger pressure falloff on wider nozzles; gentle drop-off on pinpoint jet
+		var dist_falloff := maxf(min_falloff, pow(1.0 - dist_frac, falloff_exp))
+		# Outer fan rays are softer than the center jet core
+		var edge_falloff := 1.0 - absf(t_fan) * 0.42
+		var eff_strength := base_strength * dist_falloff * edge_falloff
+		# Slight angle spread with distance, capped tightly so distant ground sprays don't balloon
+		var eff_radius := base_radius * lerpf(0.85, 1.18, dist_frac)
+
 		var collider: Object = hit["collider"]
 		if collider is Node:
 			var parent := (collider as Node).get_parent()
 			if parent is CleanableSurface:
-				(parent as CleanableSurface).apply_spray(hit["position"], hit["normal"], radius_uv, strength)
+				(parent as CleanableSurface).apply_spray_world(hit["position"], hit["normal"], eff_radius, eff_strength)
 
 
 func _perform_foam_casts() -> void:
