@@ -97,6 +97,8 @@ var _bot_view_stall_t: float = 0.0
 var _bot_transit_t: float = 0.0
 var _bot_orbit_moving: bool = false
 var _bot_wall_norm: Vector3 = Vector3.ZERO
+var _bot_foam_t: float = 0.0
+var _bot_foam_done: Dictionary = {} # instance_id -> true once pre-foamed
 var _bot_probe_sphere: SphereShape3D
 
 # Dynamic spray VFX nodes
@@ -1074,6 +1076,10 @@ func _step_bot(delta: float) -> void:
 	var need_new := (_bot_target == null or not is_instance_valid(_bot_target) or _bot_target.is_completed)
 	if need_new or _bot_retarget_t <= 0.0:
 		if need_new:
+			# Instant cutoff on completion — zero wasted dead spray frames!
+			_bot_spray_hold_t = 0.0
+			_bot_foam_t = 0.0
+			set_spraying(false)
 			if _bot_queue.is_empty():
 				_rebuild_bot_queue()
 			_bot_target = _pop_next_bot_target()
@@ -1096,13 +1102,18 @@ func _step_bot(delta: float) -> void:
 				if not n_is_floor and not n_is_wall and float(nb["radius"]) <= 4.5:
 					_build_bot_ring_map(_bot_target)
 					_plan_next_ring_view(_bot_target)
-				# Wide horizontal fan for Walls/Floors/Wide Props; Vertical fan for tall skinny posts/legs/poles!
-				var is_tall_thin: bool = (nsz.y >= maxf(nsz.x, nsz.z) * 1.8 and nsz.y >= 0.35)
+				# Wide horizontal fan for Walls/Floors/Wide Props; Vertical fan for tall skinny posts/legs/trim strips!
+				var is_tall_thin: bool = (nsz.y >= maxf(nsz.x, nsz.z) * 1.6 and minf(nsz.x, nsz.z) <= 0.45 and nsz.y >= 0.35)
 				var want_v: bool = is_tall_thin
 				if _fan_vertical != want_v:
 					_fan_vertical = want_v
 					_apply_nozzle_visuals()
 					fan_orientation_changed.emit(_fan_vertical)
+				# Schedule a quick Soap Foam pre-pass on thick sludge or giant dirty walls/floors!
+				var tid := _bot_target.get_instance_id()
+				if not _bot_foam_done.has(tid) and (_bot_target.initial_thickness >= 0.45 or ((n_is_floor or n_is_wall) and _bot_target.get_clean_ratio() < 0.16)):
+					_bot_foam_done[tid] = true
+					_bot_foam_t = 1.35
 				if n_is_floor or n_is_wall:
 					_bot_wall_norm = Vector3.ZERO
 					if n_is_wall:
@@ -1218,8 +1229,12 @@ func _step_bot(delta: float) -> void:
 		set_spraying(false)
 		return
 
-	# Effective-range smart nozzle selection: NEVER fire 40° Wide beyond 2.5m (where pressure drops to <10%)!
-	if _tool_idx != ToolType.WASHER:
+	# Optional quick Soap Foam pre-pass on thick sludge / big dirty surfaces, then high-pressure Washer!
+	if _bot_foam_t > 0.0:
+		_bot_foam_t = maxf(0.0, _bot_foam_t - delta)
+		if _tool_idx != ToolType.FOAM:
+			select_tool(ToolType.FOAM)
+	elif _tool_idx != ToolType.WASHER:
 		select_tool(ToolType.WASHER)
 	var eye := camera.global_position if camera else (global_position + Vector3(0, 1.55, 0))
 	var dist_to_tgt := eye.distance_to(_bot_target_pos)
@@ -1240,8 +1255,10 @@ func _step_bot(delta: float) -> void:
 		_nozzle_idx = desired_nozzle
 		_apply_nozzle_visuals()
 
-	# Aimbot-ish silky tracking onto the ordered lawn-mower dirty point
-	var aim_blend := 1.0 - exp(-8.0 * speed_mult * delta)
+	# Continuous silky row-sweep tracking onto the ordered lawn-mower dirty point
+	var aim_dist := _bot_aim_pos.distance_to(_bot_target_pos)
+	var aim_rate := 10.0 if aim_dist > 0.6 else 5.8
+	var aim_blend := 1.0 - exp(-aim_rate * speed_mult * delta)
 	_bot_aim_pos = _bot_aim_pos.lerp(_bot_target_pos, aim_blend)
 
 	var aim_pt := _bot_aim_pos
@@ -1366,7 +1383,10 @@ func _step_bot(delta: float) -> void:
 		_spray_accum += delta * speed_mult
 		if _spray_accum >= 0.036:
 			_spray_accum = 0.0
-			_perform_spray_casts()
+			if _tool_idx == ToolType.FOAM:
+				_perform_foam_casts()
+			else:
+				_perform_spray_casts()
 
 
 func _build_bot_ring_map(surf: CleanableSurface) -> void:
@@ -1400,9 +1420,21 @@ func _build_bot_ring_map(surf: CleanableSurface) -> void:
 		_bot_probe_sphere = SphereShape3D.new()
 		_bot_probe_sphere.radius = 0.34
 
+	# Pool Ladder water-side avoidance: stay on the solid deck side instead of walking over pool water!
+	var is_pool_ladder: bool = surf.surface_title.to_lower().find("pool ladder") >= 0
+	var ladder_deck_dir := Vector3.RIGHT
+	if is_pool_ladder and surf.get_parent() is Node3D:
+		var pd: Vector3 = surf.global_position - (surf.get_parent() as Node3D).global_position
+		pd.y = 0.0
+		if pd.length_squared() > 0.04:
+			ladder_deck_dir = pd.normalized()
+
 	for s in range(BOT_RING_SLOTS):
 		var ang := (float(s) / float(BOT_RING_SLOTS)) * TAU
 		var dir := Vector3(cos(ang), 0.0, sin(ang))
+		if is_pool_ladder and dir.dot(ladder_deck_dir) < -0.15:
+			_bot_ring.append({"slot": s, "angle": ang, "pos": ctr + dir * 2.0, "eye": ctr + dir * 2.0 + Vector3(0, probe_eye_h, 0), "valid": false, "tried": true})
+			continue
 		# Directional surface distance from object center along `dir` (tiny 0.03m behind a bench, 1.02m off its end!)
 		var surf_ext := absf(dir.x) * hx_world + absf(dir.z) * hz_world
 		var r_mid := clampf(surf_ext + 1.32, 1.38, 2.55)
@@ -1668,8 +1700,29 @@ func _rebuild_bot_queue() -> void:
 
 
 func _pop_next_bot_target() -> CleanableSurface:
-	while not _bot_queue.is_empty():
-		var s: CleanableSurface = _bot_queue.pop_front()
-		if is_instance_valid(s) and not s.is_completed:
-			return s
-	return null
+	## Nearest-neighbor lookahead within the next 12 queued items so it preserves
+	## Phase 1 (props) -> Phase 2 (walls -> floors) ordering while cutting back-and-forth walking!
+	var i := 0
+	var best_i := -1
+	var best_d := INF
+	var checked := 0
+	while i < _bot_queue.size() and checked < 12:
+		var s: CleanableSurface = _bot_queue[i]
+		if not is_instance_valid(s) or s.is_completed or _bot_skip.has(s.get_instance_id()):
+			_bot_queue.remove_at(i)
+			continue
+		var d := global_position.distance_squared_to(s.get_world_bounds_info()["center"])
+		if best_i < 0 or d < best_d * 0.55:
+			best_d = d
+			best_i = i
+		i += 1
+		checked += 1
+	if best_i < 0:
+		while not _bot_queue.is_empty():
+			var s2: CleanableSurface = _bot_queue.pop_front()
+			if is_instance_valid(s2) and not s2.is_completed and not _bot_skip.has(s2.get_instance_id()):
+				return s2
+		return null
+	var picked: CleanableSurface = _bot_queue[best_i]
+	_bot_queue.remove_at(best_i)
+	return picked
