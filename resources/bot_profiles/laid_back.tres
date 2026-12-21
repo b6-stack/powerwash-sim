@@ -1,0 +1,21 @@
+[gd_resource type="Resource" script_class="BotProfile" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/bot_profile.gd" id="1_bp"]
+
+[resource]
+script = ExtResource("1_bp")
+id = "laid_back"
+display_name = "The Laid-Back"
+description = "Relaxed pace with graceful human-like variance in visit order, sweep direction, and standoff."
+nozzle_narrow_ratio = 0.82
+nozzle_pinpoint_ratio = 0.91
+foam_preference = 0.55
+foam_duration_sec = 1.1
+standoff_offset_m = 0.05
+standoff_jitter_m = 0.22
+pace_multiplier = 0.82
+order_mode = 0
+tie_break_randomness = 0.55
+direction_flip_chance = 0.5
+finish_prop_strictness = 0.7
+default_priority_order = PackedStringArray("furniture", "glass", "pools", "fixtures", "walls", "trim", "gutters", "floors")

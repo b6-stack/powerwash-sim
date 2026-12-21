@@ -1,0 +1,21 @@
+[gd_resource type="Resource" script_class="BotProfile" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/bot_profile.gd" id="1_bp"]
+
+[resource]
+script = ExtResource("1_bp")
+id = "detailer"
+display_name = "The Detailer"
+description = "Generous soap pre-pass, steps closer, switches to 15 deg earlier for crisp corners and glass."
+nozzle_narrow_ratio = 0.68
+nozzle_pinpoint_ratio = 0.86
+foam_preference = 1.0
+foam_duration_sec = 1.75
+standoff_offset_m = -0.3
+standoff_jitter_m = 0.04
+pace_multiplier = 0.86
+order_mode = 1
+tie_break_randomness = 0.05
+direction_flip_chance = 0.1
+finish_prop_strictness = 1.0
+default_priority_order = PackedStringArray("glass", "trim", "fixtures", "furniture", "pools", "gutters", "walls", "floors")

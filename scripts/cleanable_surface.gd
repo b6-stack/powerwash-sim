@@ -37,8 +37,20 @@ static var _tex_cache: Dictionary = {}
 @export var slat_count: int = 5
 @export var slat_gap: float = 0.025
 @export var lathe_profile: PackedVector2Array = PackedVector2Array() ## (radius, y) pairs from bottom to top.
+enum BotRole {
+	AUTO = 0,
+	FLOOR = 1,
+	WALL = 2,
+	THIN_HORIZ_STRIP = 3,
+	PROP_360 = 4,
+	TWO_SIDED_LOW_TRIM = 5,
+	DECOR_ONLY = 6,
+}
+
 @export var completion_threshold: float = 0.94
 @export var initial_thickness: float = 0.0 ## Extra grime thickness (0..1) for tougher sludge levels.
+@export_enum("Auto", "Floor", "Wall", "ThinHorizStrip", "Prop360", "TwoSidedLowTrim", "DecorOnly") var bot_role: int = BotRole.AUTO
+@export var category_tags: PackedStringArray = PackedStringArray()
 
 var is_completed: bool = false
 var _mask_image: Image

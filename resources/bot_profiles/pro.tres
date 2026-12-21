@@ -1,0 +1,21 @@
+[gd_resource type="Resource" script_class="BotProfile" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/bot_profile.gd" id="1_bp"]
+
+[resource]
+script = ExtResource("1_bp")
+id = "pro"
+display_name = "The Pro"
+description = "Demo-calibrated workhorse: 40 deg wide sweeps, vertical walls, horizontal floors and trims."
+nozzle_narrow_ratio = 0.84
+nozzle_pinpoint_ratio = 0.92
+foam_preference = 0.65
+foam_duration_sec = 1.15
+standoff_offset_m = 0.0
+standoff_jitter_m = 0.08
+pace_multiplier = 1.0
+order_mode = 0
+tie_break_randomness = 0.08
+direction_flip_chance = 0.15
+finish_prop_strictness = 0.8
+default_priority_order = PackedStringArray("glass", "furniture", "fixtures", "pools", "trim", "gutters", "walls", "floors")

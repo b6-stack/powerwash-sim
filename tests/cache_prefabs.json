@@ -1,0 +1,27 @@
+{
+	"res://prefabs/pools/inground_pool.tscn|pro": {
+		"pass": false,
+		"ratio": 0.75,
+		"sim_s": 333.3
+	},
+	"res://prefabs/pools/jacuzzi.tscn|pro": {
+		"pass": true,
+		"ratio": 1.0,
+		"sim_s": 40.0
+	},
+	"res://prefabs/structures/corner_post.tscn|pro": {
+		"pass": true,
+		"ratio": 1.0,
+		"sim_s": 20.0
+	},
+	"res://prefabs/structures/roof_eave.tscn|pro": {
+		"pass": true,
+		"ratio": 1.0,
+		"sim_s": 40.0
+	},
+	"res://prefabs/structures/wall_bay.tscn|pro": {
+		"pass": true,
+		"ratio": 1.0,
+		"sim_s": 40.0
+	}
+}

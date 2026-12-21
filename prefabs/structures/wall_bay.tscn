@@ -1,0 +1,50 @@
+[gd_scene load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://scripts/cleanable_prefab.gd" id="1_prefab"]
+[ext_resource type="Script" path="res://scripts/cleanable_surface.gd" id="2_surf"]
+
+[node name="WallBay" type="Node3D"]
+script = ExtResource("1_prefab")
+prefab_id = "wall_bay"
+footprint_size = Vector2(4.0, 0.52)
+clearance_margin = 0.2
+default_bot_role = 2
+category_tags = PackedStringArray("walls")
+
+[node name="BrickWall" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.34, 0)
+script = ExtResource("2_surf")
+surface_title = "Wall Bay Brick"
+mask_resolution = 96
+clean_color = Color(0.76, 0.44, 0.34, 1)
+dirt_color = Color(0.24, 0.19, 0.14, 1)
+grime_accent = Color(0.14, 0.19, 0.11, 1)
+surface_style = 2
+mesh_shape = 3
+box_size = Vector3(4.0, 2.68, 0.4)
+bevel_size = 0.02
+bot_role = 2
+category_tags = PackedStringArray("walls")
+
+[node name="WallCoping" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2.74, 0)
+script = ExtResource("2_surf")
+surface_title = "Wall Bay Coping"
+mask_resolution = 64
+clean_color = Color(0.86, 0.84, 0.79, 1)
+dirt_color = Color(0.25, 0.2, 0.14, 1)
+grime_accent = Color(0.15, 0.2, 0.11, 1)
+surface_style = 4
+mesh_shape = 3
+box_size = Vector3(4.0, 0.12, 0.52)
+bevel_size = 0.018
+bot_role = 3
+category_tags = PackedStringArray("trim")
+
+[node name="ApproachAnchors" type="Node3D" parent="."]
+
+[node name="FrontRailStart" type="Marker3D" parent="ApproachAnchors"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -1.7, 0, 3.2)
+
+[node name="FrontRailEnd" type="Marker3D" parent="ApproachAnchors"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 1.7, 0, 3.2)

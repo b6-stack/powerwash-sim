@@ -30,6 +30,11 @@ func _ready() -> void:
 	gen.name = "GeneratedLevel"
 	level_root.add_child(gen)
 	gen.generate(theme, seed_val, density, dirt_level, player, scale_mult, pool_mode)
+	call_deferred("_bake_nav")
 
 	if hud and hud.has_method("refresh_surfaces"):
 		hud.refresh_surfaces()
+
+
+func _bake_nav() -> void:
+	LevelNavBaker.bake_level_navmesh(self, true)

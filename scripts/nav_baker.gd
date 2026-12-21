@@ -1,0 +1,89 @@
+class_name LevelNavBaker
+extends RefCounted
+
+## Runtime NavMesh builder shared by main.tscn, procedural_level.tscn, and prefab_harness.gd.
+## Collects walkable floor/deck/patio geometry, respects obstacles (walls, pools, furniture),
+## and assigns a clean NavigationRegion3D so NavigationAgent3D paths predictably without stalling.
+
+static func bake_level_navmesh(scene_root: Node3D, exclude_water: bool = true) -> NavigationRegion3D:
+	if scene_root == null or not scene_root.is_inside_tree():
+		return null
+	var existing := scene_root.find_child("LevelNavRegion", false, false) as NavigationRegion3D
+	var region := existing if existing != null else NavigationRegion3D.new()
+	region.name = "LevelNavRegion"
+	if existing == null:
+		scene_root.add_child(region)
+
+	var nm := NavigationMesh.new()
+	nm.agent_radius = 0.50
+	nm.agent_height = 1.75
+	nm.agent_max_climb = 0.25
+	nm.agent_max_slope = 30.0
+	nm.cell_size = 0.25
+	nm.cell_height = 0.25
+	nm.edge_max_error = 1.0
+	nm.geometry_parsed_geometry_type = NavigationMesh.PARSED_GEOMETRY_STATIC_COLLIDERS
+	nm.geometry_collision_mask = 1
+
+	var src := NavigationMeshSourceGeometryData3D.new()
+	_gather_geometry(scene_root, src, exclude_water)
+	if src.has_data():
+		NavigationServer3D.bake_from_source_geometry_data(nm, src)
+	region.navigation_mesh = nm
+	return region
+
+
+static func _gather_geometry(node: Node, src: NavigationMeshSourceGeometryData3D, exclude_water: bool) -> void:
+	# Skip player, HUD, particles, and explicitly excluded non-walkable nodes (water, shrubs, etc.)
+	if node is CharacterBody3D or node is CanvasLayer or node is CPUParticles3D:
+		return
+	var nl := node.name.to_lower()
+	if exclude_water and (nl.find("water") >= 0 or nl.find("foliage") >= 0 or nl.find("shrub") >= 0):
+		return
+	if node is StaticBody3D:
+		var sb := node as StaticBody3D
+		if (sb.collision_layer & 1) == 0:
+			return
+		var parent := sb.get_parent()
+		if parent is CleanableSurface:
+			var cs := parent as CleanableSurface
+			# Ignore glass doors when baking solid floor/wall nav geometry? Keep as wall obstacle so bot stays outside!
+			if cs.is_glass:
+				pass
+		# Extract StaticBody3D collision shapes explicitly into source geometry
+		for ch in sb.get_children():
+			if ch is CollisionShape3D:
+				var cshape := ch as CollisionShape3D
+				if cshape.shape == null or cshape.disabled:
+					continue
+				if cshape.shape is BoxShape3D:
+					var bm := BoxMesh.new()
+					bm.size = (cshape.shape as BoxShape3D).size
+					src.add_faces(bm.get_faces(), cshape.global_transform)
+				elif cshape.shape is ConcavePolygonShape3D:
+					var faces := (cshape.shape as ConcavePolygonShape3D).get_faces()
+					if faces.size() >= 3:
+						src.add_faces(faces, cshape.global_transform)
+				elif cshape.shape is WorldBoundaryShape3D:
+					var pm := PlaneMesh.new()
+					pm.size = Vector2(60.0, 60.0)
+					src.add_faces(pm.get_faces(), cshape.global_transform)
+		return
+	for ch in node.get_children():
+		_gather_geometry(ch, src, exclude_water)
+
+
+static func is_nav_ready(world: World3D) -> bool:
+	if world == null:
+		return false
+	var map_rid := world.get_navigation_map()
+	return map_rid.is_valid() and NavigationServer3D.map_get_iteration_id(map_rid) > 0
+
+
+static func snap_to_navmesh(world: World3D, pos: Vector3, max_horiz_drift: float = 2.0) -> Vector3:
+	if not is_nav_ready(world):
+		return pos
+	var snapped := NavigationServer3D.map_get_closest_point(world.get_navigation_map(), pos)
+	if Vector2(snapped.x - pos.x, snapped.z - pos.z).length() <= max_horiz_drift:
+		return snapped
+	return pos

@@ -1,0 +1,21 @@
+[gd_resource type="Resource" script_class="BotProfile" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/bot_profile.gd" id="1_bp"]
+
+[resource]
+script = ExtResource("1_bp")
+id = "speedrunner"
+display_name = "The Speedrunner"
+description = "Wide-nozzle blast passes on the biggest surfaces first, rapid strafes, minimal foam."
+nozzle_narrow_ratio = 0.93
+nozzle_pinpoint_ratio = 0.96
+foam_preference = 0.15
+foam_duration_sec = 0.5
+standoff_offset_m = 0.25
+standoff_jitter_m = 0.04
+pace_multiplier = 1.22
+order_mode = 2
+tie_break_randomness = 0.05
+direction_flip_chance = 0.25
+finish_prop_strictness = 0.55
+default_priority_order = PackedStringArray("floors", "walls", "pools", "furniture", "glass", "trim", "gutters", "fixtures")

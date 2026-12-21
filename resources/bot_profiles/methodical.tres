@@ -1,0 +1,21 @@
+[gd_resource type="Resource" script_class="BotProfile" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/bot_profile.gd" id="1_bp"]
+
+[resource]
+script = ExtResource("1_bp")
+id = "methodical"
+display_name = "The Methodical"
+description = "Strict top-to-bottom zones, finishes each prop completely before moving to the next."
+nozzle_narrow_ratio = 0.78
+nozzle_pinpoint_ratio = 0.9
+foam_preference = 0.75
+foam_duration_sec = 1.25
+standoff_offset_m = -0.1
+standoff_jitter_m = 0.02
+pace_multiplier = 0.92
+order_mode = 3
+tie_break_randomness = 0.0
+direction_flip_chance = 0.0
+finish_prop_strictness = 1.0
+default_priority_order = PackedStringArray("gutters", "walls", "glass", "trim", "furniture", "fixtures", "pools", "floors")

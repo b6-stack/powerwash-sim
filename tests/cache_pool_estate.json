@@ -28,6 +28,10 @@
 			"pass": false,
 			"ratio": 0.0
 		},
+		"Pool Skimmer N|sh3|c-2.80,0.15,1.55|s0.45,0.05,0.45": {
+			"pass": false,
+			"ratio": 0.882
+		},
 		"Pool Skimmer N|sh3|c-2.80,0.15,1.65|s0.45,0.05,0.45": {
 			"pass": true,
 			"ratio": 1.0
@@ -40,6 +44,10 @@
 			"pass": true,
 			"ratio": 1.0
 		},
+		"Pool Skimmer S|sh3|c0.00,0.15,6.85|s0.45,0.05,0.45": {
+			"pass": true,
+			"ratio": 1.0
+		},
 		"Rain Gutter|sh3|c0.00,3.15,-2.10|s28.40,0.10,0.15": {
 			"pass": false,
 			"ratio": 0.933
@@ -48,7 +56,23 @@
 			"pass": true,
 			"ratio": 1.0
 		},
+		"Spa Base Timber|sh3|c6.20,0.45,1.80|s2.35,0.90,2.35": {
+			"pass": true,
+			"ratio": 1.0
+		},
+		"Spa Rim Coping|sh3|c6.20,0.90,1.80|s2.50,0.10,2.50": {
+			"pass": true,
+			"ratio": 1.0
+		},
 		"Spa Rim Coping|sh3|c6.20,0.95,1.80|s2.40,0.10,2.40": {
+			"pass": true,
+			"ratio": 1.0
+		},
+		"Spa Step High|sh3|c6.20,0.25,3.15|s0.90,0.20,0.35": {
+			"pass": true,
+			"ratio": 1.0
+		},
+		"Spa Step Low|sh3|c6.20,0.10,3.35|s0.90,0.20,0.35": {
 			"pass": true,
 			"ratio": 1.0
 		}

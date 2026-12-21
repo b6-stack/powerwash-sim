@@ -8,6 +8,10 @@ signal cash_out_requested
 
 var _pause_panel: Control
 var _options_box: Control
+var _bot_box: Control
+var _bot_prio_list: VBoxContainer
+var _bot_desc_lbl: Label
+var _bot_pin_opt: OptionButton
 var _freeplay_box: Control
 var _freeplay_btn: Button
 var _main_box: Control
@@ -51,6 +55,8 @@ func set_paused(paused: bool, can_cash_out: bool = false) -> void:
 	if paused:
 		_main_box.visible = true
 		_options_box.visible = false
+		if _bot_box:
+			_bot_box.visible = false
 		if _freeplay_box:
 			_freeplay_box.visible = false
 		if _freeplay_btn and has_node("/root/GameState"):
@@ -141,6 +147,12 @@ func _build_ui() -> void:
 		_main_box.visible = false
 		_options_box.visible = true
 	)
+	var bot_cfg_btn := _add_btn(_main_box, "Bot Personality & Priorities", func():
+		_main_box.visible = false
+		_refresh_bot_priority_ui()
+		_bot_box.visible = true
+	)
+	bot_cfg_btn.modulate = Color(0.62, 0.88, 1.0)
 	var rec_btn_ref: Array = [null]
 	var rec_btn := _add_btn(_main_box, "Record Bot Demo (F9)", func():
 		var player_n := get_tree().current_scene.find_child("Player", true, false) if get_tree().current_scene else null
@@ -177,6 +189,89 @@ func _build_ui() -> void:
 	_options_box.add_child(tgt)
 	_add_btn(_options_box, "Back", func():
 		_options_box.visible = false
+		_main_box.visible = true
+	)
+
+	# Bot Personality & Cleaning Priority Queue submenu
+	_bot_box = VBoxContainer.new()
+	_bot_box.visible = false
+	_bot_box.add_theme_constant_override("separation", 8)
+	stack.add_child(_bot_box)
+
+	var bp_title := Label.new()
+	bp_title.text = "BOT PERSONALITY & PRIORITIES"
+	bp_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	bp_title.add_theme_font_size_override("font_size", 16)
+	bp_title.add_theme_color_override("font_color", Color(0.62, 0.88, 1.0))
+	_bot_box.add_child(bp_title)
+
+	var prof_row := HBoxContainer.new()
+	_bot_box.add_child(prof_row)
+	var pf_lbl := Label.new(); pf_lbl.text = "Personality:"; pf_lbl.custom_minimum_size = Vector2(105, 0)
+	prof_row.add_child(pf_lbl)
+	var prof_opt := OptionButton.new()
+	prof_opt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var profs: Array[BotProfile] = gs.get_bot_profiles()
+	var sel_prof := 0
+	for pi in range(profs.size()):
+		prof_opt.add_item(profs[pi].display_name)
+		if profs[pi].id == gs.bot_profile_id:
+			sel_prof = pi
+	prof_opt.selected = sel_prof
+	prof_opt.item_selected.connect(func(i):
+		if i >= 0 and i < profs.size():
+			gs.set_bot_profile(profs[i].id, true)
+			_refresh_bot_priority_ui()
+	)
+	prof_row.add_child(prof_opt)
+
+	_bot_desc_lbl = Label.new()
+	_bot_desc_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_bot_desc_lbl.add_theme_font_size_override("font_size", 12)
+	_bot_desc_lbl.add_theme_color_override("font_color", Color(0.76, 0.84, 0.94))
+	_bot_box.add_child(_bot_desc_lbl)
+
+	var preset_row := HBoxContainer.new()
+	preset_row.add_theme_constant_override("separation", 4)
+	_bot_box.add_child(preset_row)
+	for pk in ["props_first", "top_down", "glass_highlights", "big_first"]:
+		var pb := Button.new()
+		pb.text = str(gs.BOT_PRIORITY_PRESETS[pk]["label"]).split(" ")[0]
+		pb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		pb.add_theme_font_size_override("font_size", 11)
+		var pk_copy := str(pk)
+		pb.pressed.connect(func():
+			gs.apply_priority_preset(pk_copy)
+			_refresh_bot_priority_ui()
+		)
+		preset_row.add_child(pb)
+
+	var prio_scroll := ScrollContainer.new()
+	prio_scroll.custom_minimum_size = Vector2(0, 156)
+	_bot_box.add_child(prio_scroll)
+	_bot_prio_list = VBoxContainer.new()
+	_bot_prio_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_bot_prio_list.add_theme_constant_override("separation", 3)
+	prio_scroll.add_child(_bot_prio_list)
+
+	var pin_row := HBoxContainer.new()
+	_bot_box.add_child(pin_row)
+	_bot_pin_opt = OptionButton.new()
+	_bot_pin_opt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_bot_pin_opt.add_theme_font_size_override("font_size", 12)
+	pin_row.add_child(_bot_pin_opt)
+	var pin_btn := Button.new()
+	pin_btn.text = "Pin Next"
+	pin_btn.pressed.connect(func():
+		if _bot_pin_opt.selected >= 0 and _bot_pin_opt.item_count > 0:
+			var t_name := _bot_pin_opt.get_item_text(_bot_pin_opt.selected)
+			if t_name != "(No remaining)":
+				gs.pin_bot_target(t_name)
+	)
+	pin_row.add_child(pin_btn)
+
+	_add_btn(_bot_box, "Back", func():
+		_bot_box.visible = false
 		_main_box.visible = true
 	)
 
@@ -326,6 +421,53 @@ func _build_ui() -> void:
 	menu.custom_minimum_size = Vector2(0, 48)
 	menu.pressed.connect(func(): gs.return_to_menu())
 	btn_row.add_child(menu)
+
+
+func _refresh_bot_priority_ui() -> void:
+	if _bot_prio_list == null or not has_node("/root/GameState"):
+		return
+	var gs = get_node("/root/GameState")
+	var prof: BotProfile = gs.get_active_bot_profile()
+	if _bot_desc_lbl:
+		_bot_desc_lbl.text = prof.description
+	for ch in _bot_prio_list.get_children():
+		ch.queue_free()
+	var n: int = gs.bot_priority_order.size()
+	for idx in range(n):
+		var cat: String = str(gs.bot_priority_order[idx])
+		var skipped: bool = gs.bot_skipped_categories.has(cat)
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 4)
+		var lbl := Label.new()
+		lbl.text = "%d. %s" % [idx + 1, cat.capitalize()]
+		lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		lbl.add_theme_font_size_override("font_size", 13)
+		if skipped:
+			lbl.modulate = Color(0.6, 0.6, 0.65, 0.7)
+		row.add_child(lbl)
+		var idx_copy := idx
+		var up_b := Button.new(); up_b.text = "▲"; up_b.disabled = (idx == 0)
+		up_b.pressed.connect(func(): gs.move_priority_category(idx_copy, -1); _refresh_bot_priority_ui())
+		row.add_child(up_b)
+		var dn_b := Button.new(); dn_b.text = "▼"; dn_b.disabled = (idx == n - 1)
+		dn_b.pressed.connect(func(): gs.move_priority_category(idx_copy, 1); _refresh_bot_priority_ui())
+		row.add_child(dn_b)
+		var sk_b := CheckBox.new(); sk_b.text = "Skip"; sk_b.button_pressed = skipped
+		var cat_copy := cat
+		sk_b.toggled.connect(func(_on): gs.toggle_skip_category(cat_copy); _refresh_bot_priority_ui())
+		row.add_child(sk_b)
+		_bot_prio_list.add_child(row)
+	if _bot_pin_opt != null:
+		_bot_pin_opt.clear()
+		var seen := {}
+		for node in get_tree().get_nodes_in_group("cleanable"):
+			if node is CleanableSurface:
+				var s := node as CleanableSurface
+				if not s.is_completed and s.bot_role != CleanableSurface.BotRole.DECOR_ONLY and not seen.has(s.surface_title):
+					seen[s.surface_title] = true
+					_bot_pin_opt.add_item(s.surface_title)
+		if _bot_pin_opt.item_count == 0:
+			_bot_pin_opt.add_item("(No remaining)")
 
 
 func _add_btn(parent: Control, label: String, cb: Callable) -> Button:

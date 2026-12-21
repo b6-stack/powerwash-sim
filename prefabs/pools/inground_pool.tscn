@@ -1,0 +1,192 @@
+[gd_scene load_steps=5 format=3]
+
+[ext_resource type="Script" path="res://scripts/cleanable_prefab.gd" id="1_prefab"]
+[ext_resource type="Script" path="res://scripts/cleanable_surface.gd" id="2_surf"]
+
+[sub_resource type="StandardMaterial3D" id="Mat_Water"]
+albedo_color = Color(0.14, 0.62, 0.8, 1)
+metallic = 0.08
+roughness = 0.15
+
+[sub_resource type="BoxMesh" id="Mesh_Water"]
+material = SubResource("Mat_Water")
+size = Vector3(6.16, 0.04, 3.96)
+
+[node name="InGroundPool" type="Node3D"]
+script = ExtResource("1_prefab")
+prefab_id = "inground_pool"
+footprint_size = Vector2(8.4, 6.2)
+clearance_margin = 0.5
+default_bot_role = 5
+category_tags = PackedStringArray("pools")
+exclude_from_navmesh = false
+
+[node name="PoolDeckN" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.07, -2.55)
+script = ExtResource("2_surf")
+surface_title = "Pool Deck N"
+mask_resolution = 80
+clean_color = Color(0.84, 0.82, 0.78, 1)
+dirt_color = Color(0.24, 0.2, 0.14, 1)
+grime_accent = Color(0.14, 0.18, 0.11, 1)
+surface_style = 1
+mesh_shape = 3
+box_size = Vector3(8.4, 0.14, 1.1)
+bevel_size = 0.015
+bot_role = 1
+category_tags = PackedStringArray("floors", "pools")
+
+[node name="PoolDeckS" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.07, 2.55)
+script = ExtResource("2_surf")
+surface_title = "Pool Deck S"
+mask_resolution = 80
+clean_color = Color(0.84, 0.82, 0.78, 1)
+dirt_color = Color(0.24, 0.2, 0.14, 1)
+grime_accent = Color(0.14, 0.18, 0.11, 1)
+surface_style = 1
+mesh_shape = 3
+box_size = Vector3(8.4, 0.14, 1.1)
+bevel_size = 0.015
+bot_role = 1
+category_tags = PackedStringArray("floors", "pools")
+
+[node name="PoolDeckW" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -3.65, 0.07, 0)
+script = ExtResource("2_surf")
+surface_title = "Pool Deck W"
+mask_resolution = 72
+clean_color = Color(0.84, 0.82, 0.78, 1)
+dirt_color = Color(0.24, 0.2, 0.14, 1)
+grime_accent = Color(0.14, 0.18, 0.11, 1)
+surface_style = 1
+mesh_shape = 3
+box_size = Vector3(1.1, 0.14, 4.0)
+bevel_size = 0.015
+bot_role = 1
+category_tags = PackedStringArray("floors", "pools")
+
+[node name="PoolDeckE" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 3.65, 0.07, 0)
+script = ExtResource("2_surf")
+surface_title = "Pool Deck E"
+mask_resolution = 72
+clean_color = Color(0.84, 0.82, 0.78, 1)
+dirt_color = Color(0.24, 0.2, 0.14, 1)
+grime_accent = Color(0.14, 0.18, 0.11, 1)
+surface_style = 1
+mesh_shape = 3
+box_size = Vector3(1.1, 0.14, 4.0)
+bevel_size = 0.015
+bot_role = 1
+category_tags = PackedStringArray("floors", "pools")
+
+[node name="PoolCopingN" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.19, -2.14)
+script = ExtResource("2_surf")
+surface_title = "Pool Coping N"
+mask_resolution = 64
+clean_color = Color(0.3, 0.74, 0.88, 1)
+dirt_color = Color(0.24, 0.2, 0.14, 1)
+grime_accent = Color(0.14, 0.18, 0.11, 1)
+surface_style = 11
+mesh_shape = 3
+box_size = Vector3(6.76, 0.1, 0.28)
+bevel_size = 0.015
+bot_role = 5
+category_tags = PackedStringArray("pools", "trim")
+
+[node name="PoolCopingS" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.19, 2.14)
+script = ExtResource("2_surf")
+surface_title = "Pool Coping S"
+mask_resolution = 64
+clean_color = Color(0.3, 0.74, 0.88, 1)
+dirt_color = Color(0.24, 0.2, 0.14, 1)
+grime_accent = Color(0.14, 0.18, 0.11, 1)
+surface_style = 11
+mesh_shape = 3
+box_size = Vector3(6.76, 0.1, 0.28)
+bevel_size = 0.015
+bot_role = 5
+category_tags = PackedStringArray("pools", "trim")
+
+[node name="PoolCopingW" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -3.24, 0.19, 0)
+script = ExtResource("2_surf")
+surface_title = "Pool Coping W"
+mask_resolution = 56
+clean_color = Color(0.3, 0.74, 0.88, 1)
+dirt_color = Color(0.24, 0.2, 0.14, 1)
+grime_accent = Color(0.14, 0.18, 0.11, 1)
+surface_style = 11
+mesh_shape = 3
+box_size = Vector3(0.28, 0.1, 4.0)
+bevel_size = 0.015
+bot_role = 5
+category_tags = PackedStringArray("pools", "trim")
+
+[node name="PoolCopingE" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 3.24, 0.19, 0)
+script = ExtResource("2_surf")
+surface_title = "Pool Coping E"
+mask_resolution = 56
+clean_color = Color(0.3, 0.74, 0.88, 1)
+dirt_color = Color(0.24, 0.2, 0.14, 1)
+grime_accent = Color(0.14, 0.18, 0.11, 1)
+surface_style = 11
+mesh_shape = 3
+box_size = Vector3(0.28, 0.1, 4.0)
+bevel_size = 0.015
+bot_role = 5
+category_tags = PackedStringArray("pools", "trim")
+
+[node name="PoolSkimmerN" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -1.4, 0.155, -2.65)
+script = ExtResource("2_surf")
+surface_title = "Pool Skimmer N"
+mask_resolution = 36
+clean_color = Color(0.38, 0.4, 0.42, 1)
+dirt_color = Color(0.24, 0.2, 0.14, 1)
+grime_accent = Color(0.14, 0.18, 0.11, 1)
+uv_scale = 2.0
+surface_style = 8
+mesh_shape = 3
+box_size = Vector3(0.46, 0.03, 0.46)
+bevel_size = 0.006
+bot_role = 1
+category_tags = PackedStringArray("pools", "fixtures")
+
+[node name="PoolSkimmerS" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 1.4, 0.155, 2.65)
+script = ExtResource("2_surf")
+surface_title = "Pool Skimmer S"
+mask_resolution = 36
+clean_color = Color(0.38, 0.4, 0.42, 1)
+dirt_color = Color(0.24, 0.2, 0.14, 1)
+grime_accent = Color(0.14, 0.18, 0.11, 1)
+uv_scale = 2.0
+surface_style = 8
+mesh_shape = 3
+box_size = Vector3(0.46, 0.03, 0.46)
+bevel_size = 0.006
+bot_role = 1
+category_tags = PackedStringArray("pools", "fixtures")
+
+[node name="PoolWater" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.08, 0)
+mesh = SubResource("Mesh_Water")
+
+[node name="ApproachAnchors" type="Node3D" parent="."]
+
+[node name="DeckN" type="Marker3D" parent="ApproachAnchors"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.14, -2.75)
+
+[node name="DeckS" type="Marker3D" parent="ApproachAnchors"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.14, 2.75)
+
+[node name="DeckW" type="Marker3D" parent="ApproachAnchors"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -3.75, 0.14, 0)
+
+[node name="DeckE" type="Marker3D" parent="ApproachAnchors"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 3.75, 0.14, 0)

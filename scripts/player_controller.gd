@@ -101,6 +101,12 @@ var _bot_wall_norm: Vector3 = Vector3.ZERO
 var _bot_foam_t: float = 0.0
 var _bot_foam_done: Dictionary = {} # instance_id -> true once pre-foamed
 var _bot_probe_sphere: SphereShape3D
+var _bot_profile: BotProfile = null
+var _bot_rng := RandomNumberGenerator.new()
+var _bot_standoff_jitter: float = 0.0
+var _bot_dir_flip: float = 1.0
+var _nav_agent: NavigationAgent3D = null
+var _nav_bake_attempted: bool = false
 
 # Rich behavioral demo recorder (user://bot_demo.jsonl, toggled via F9 or Pause Menu)
 const DEMO_SAVE_PATH := "user://bot_demo.jsonl"
@@ -160,13 +166,79 @@ func _ready() -> void:
 	if wand_pivot:
 		_wand_base_pos = wand_pivot.position
 	_apply_settings()
+	_setup_nav_agent()
 	if has_node("/root/GameState"):
-		get_node("/root/GameState").settings_changed.connect(_apply_settings)
+		var gs = get_node("/root/GameState")
+		gs.settings_changed.connect(_apply_settings)
+		if gs.has_signal("bot_config_changed"):
+			gs.bot_config_changed.connect(_on_bot_config_changed)
+		_bot_profile = gs.get_active_bot_profile()
+	if _bot_profile == null:
+		_bot_profile = BotProfile.create_default_pro()
+	_bot_rng.seed = 9001
 	_setup_spray_fx()
 	_setup_extra_tools()
 	_setup_audio()
 	_apply_nozzle_visuals()
 	_apply_tool_visuals()
+
+
+func _setup_nav_agent() -> void:
+	# We query NavigationServer3D.map_get_path() directly with exact XZ feet position
+	# (avoids NavigationAgent3D vertical capsule-center offset bug & keeps zero extra nodes!).
+	_nav_agent = null
+
+
+func _on_bot_config_changed() -> void:
+	if has_node("/root/GameState"):
+		var gs = get_node("/root/GameState")
+		_bot_profile = gs.get_active_bot_profile()
+		if str(gs.bot_pinned_target) != "":
+			var pin_title: String = str(gs.bot_pinned_target)
+			for node in get_tree().get_nodes_in_group("cleanable"):
+				if node is CleanableSurface and not (node as CleanableSurface).is_completed and (node as CleanableSurface).surface_title == pin_title:
+					_bot_target = null
+					_bot_queue.insert(0, node as CleanableSurface)
+					gs.bot_pinned_target = ""
+					return
+	_bot_queue.clear()
+	_bot_target = null
+
+
+func _get_bot_profile() -> BotProfile:
+	if _bot_profile == null:
+		if has_node("/root/GameState"):
+			_bot_profile = get_node("/root/GameState").get_active_bot_profile()
+		if _bot_profile == null:
+			_bot_profile = BotProfile.create_default_pro()
+	return _bot_profile
+
+
+func _ensure_navmesh_baked() -> void:
+	if _nav_bake_attempted or get_tree() == null or get_tree().current_scene == null:
+		return
+	if LevelNavBaker.is_nav_ready(get_world_3d()):
+		_nav_bake_attempted = true
+		return
+	_nav_bake_attempted = true
+	if get_tree().current_scene is Node3D:
+		LevelNavBaker.bake_level_navmesh(get_tree().current_scene as Node3D, true)
+
+
+func _nav_steer_toward(goal_world: Vector3) -> Vector3:
+	if LevelNavBaker.is_nav_ready(get_world_3d()):
+		var map_rid := get_world_3d().get_navigation_map()
+		var feet := Vector3(global_position.x, maxf(0.0, global_position.y - 0.85), global_position.z)
+		var start_s := NavigationServer3D.map_get_closest_point(map_rid, feet)
+		var goal_s := NavigationServer3D.map_get_closest_point(map_rid, goal_world)
+		var pts := NavigationServer3D.map_get_path(map_rid, start_s, goal_s, true)
+		for pt in pts:
+			var dx := pt.x - global_position.x
+			var dz := pt.z - global_position.z
+			if dx * dx + dz * dz >= 0.49: # First waypoint at least 0.70m ahead in XZ!
+				return Vector3(dx, 0.0, dz).normalized()
+	var d := Vector3(goal_world.x - global_position.x, 0.0, goal_world.z - global_position.z)
+	return d.normalized() if d.length_squared() > 0.01 else Vector3.ZERO
 
 
 func _apply_settings() -> void:
@@ -1131,6 +1203,7 @@ func _step_bot(delta: float) -> void:
 	var need_new := (_bot_target == null or not is_instance_valid(_bot_target) or _bot_target.is_completed)
 	if need_new or _bot_retarget_t <= 0.0:
 		if need_new:
+			_ensure_navmesh_baked()
 			# Instant cutoff on completion — zero wasted dead spray frames!
 			_bot_spray_hold_t = 0.0
 			_bot_foam_t = 0.0
@@ -1141,6 +1214,9 @@ func _step_bot(delta: float) -> void:
 			if _bot_target == null:
 				_rebuild_bot_queue()
 				_bot_target = _pop_next_bot_target()
+			var prof := _get_bot_profile()
+			_bot_standoff_jitter = _bot_rng.randf_range(-prof.standoff_jitter_m, prof.standoff_jitter_m)
+			_bot_dir_flip = -1.0 if (_bot_rng.randf() < prof.direction_flip_chance) else 1.0
 			_bot_stall_t = 0.0
 			_bot_view_stall_t = 0.0
 			_bot_orbit_moving = false
@@ -1167,11 +1243,16 @@ func _step_bot(delta: float) -> void:
 					_fan_vertical = want_v
 					_apply_nozzle_visuals()
 					fan_orientation_changed.emit(_fan_vertical)
-				# Optional Soap Foam pre-pass on thick sludge or stubborn glass (matches player demo habit!)
+				# Optional Soap Foam pre-pass tuned by BotProfile.foam_preference
 				var tid := _bot_target.get_instance_id()
-				if not _bot_foam_done.has(tid) and (_bot_target.initial_thickness >= 0.45 or (_bot_target.is_glass and _bot_target.get_clean_ratio() < 0.25)):
+				var prof_f := _get_bot_profile()
+				var wants_foam := prof_f.foam_preference > 0.05 and (
+					_bot_target.initial_thickness >= lerpf(0.65, 0.15, prof_f.foam_preference)
+					or (_bot_target.is_glass and _bot_target.get_clean_ratio() < 0.25 + 0.35 * prof_f.foam_preference)
+				)
+				if not _bot_foam_done.has(tid) and wants_foam:
 					_bot_foam_done[tid] = true
-					_bot_foam_t = 1.15
+					_bot_foam_t = prof_f.foam_duration_sec
 				if n_is_floor or n_is_wall:
 					_bot_wall_norm = Vector3.ZERO
 					if n_is_wall:
@@ -1301,11 +1382,14 @@ func _step_bot(delta: float) -> void:
 	#   drop to 15° Narrow / 0° Pinpoint ONLY for stubborn final specks (>=90%) or stalls!
 	var is_detailed := _bot_target.is_slat_or_detailed()
 	var is_glass_t := _bot_target.is_glass
+	var prof_n := _get_bot_profile()
 	var is_thin_wall_trim := is_wall_mode and obj_sz.y <= 0.30
+	var pin_thr := maxf(prof_n.nozzle_pinpoint_ratio, 0.96 if is_thin_wall_trim else prof_n.nozzle_pinpoint_ratio)
+	var nar_thr := prof_n.nozzle_narrow_ratio + (0.04 if is_huge_surface else 0.0)
 	var desired_nozzle := 3 # 40° Wide primary workhorse (matches player demo!)
-	if (_bot_view_stall_t >= 2.0 or (cur_ratio >= (0.96 if is_thin_wall_trim else 0.92))) and obj_rad >= 0.14 and not is_detailed and not is_glass_t:
+	if (_bot_view_stall_t >= 2.0 or cur_ratio >= pin_thr) and obj_rad >= 0.14 and not is_detailed and not is_glass_t:
 		desired_nozzle = 0 # 0° Pinpoint for stubborn final specks on solid parts
-	elif (_bot_view_stall_t >= 1.3 or cur_ratio >= (0.88 if is_huge_surface else 0.84)) or dist_to_tgt > 5.0:
+	elif (_bot_view_stall_t >= 1.3 or cur_ratio >= nar_thr) or dist_to_tgt > 5.0:
 		desired_nozzle = 1 # 15° Narrow for long range or tight final cleanup on multi-part props
 	elif dist_to_tgt > 4.2 and not is_huge_surface:
 		desired_nozzle = 2 # 25° Medium
@@ -1338,10 +1422,11 @@ func _step_bot(delta: float) -> void:
 	var flat_center := Vector3(obj_center.x - global_position.x, 0.0, obj_center.z - global_position.z)
 	var center_dist := flat_center.length()
 
+	var stand_bias := _get_bot_profile().standoff_offset_m + _bot_standoff_jitter
 	if _bot_strafe_t > 0.0:
 		_bot_strafe_t -= delta
 		var fdir := flat_center.normalized() if center_dist > 0.05 else Vector3.FORWARD
-		var sdir := Vector3(-fdir.z, 0.0, fdir.x) * _bot_strafe_dir
+		var sdir := Vector3(-fdir.z, 0.0, fdir.x) * (_bot_strafe_dir * _bot_dir_flip)
 		move_vec = (sdir * 0.9 - fdir * 0.25).normalized()
 	elif not is_huge_surface and not _bot_ring_path.is_empty():
 		var wp_slot: int = _bot_ring_path[0]
@@ -1356,29 +1441,29 @@ func _step_bot(delta: float) -> void:
 				_bot_transit_t = 0.0
 		else:
 			_bot_orbit_moving = true
-			move_vec = to_wp.normalized() * clampf(wp_dist * 0.9, 0.45, 0.96)
+			move_vec = _nav_steer_toward(wp_pos) * clampf(wp_dist * 0.9, 0.45, 0.96)
 	elif not is_huge_surface and _bot_ring_goal_slot >= 0 and _bot_ring_goal_slot < _bot_ring.size():
 		var gp: Vector3 = _bot_ring[_bot_ring_goal_slot]["pos"]
 		var tg := Vector3(gp.x - global_position.x, 0.0, gp.z - global_position.z)
 		if tg.length() > 1.15 and _bot_orbit_moving:
-			move_vec = tg.normalized() * 0.72
+			move_vec = _nav_steer_toward(gp) * 0.72
 		else:
 			_bot_orbit_moving = false
 			_bot_transit_t = 0.0
 	elif is_wall_mode:
-		# Demo-tuned WALL mode: VERTICAL fan + 3.15m standoff + brisk lateral strafe (player cleared 28m wall in 8.4s!)
+		# Demo-tuned WALL mode: VERTICAL fan (Horizontal on thin strips) + profile standoff + brisk lateral strafe
 		var wall_n := _bot_wall_norm
 		if wall_n.length_squared() < 0.01:
 			var from_c := Vector3(global_position.x - obj_center.x, 0.0, global_position.z - obj_center.z)
 			wall_n = from_c.normalized() if from_c.length_squared() > 0.01 else Vector3.BACK
-		var stand_dist := 3.15 if desired_nozzle == 3 else (2.9 if desired_nozzle == 2 else 3.3)
+		var stand_dist := clampf((3.15 if desired_nozzle == 3 else (2.9 if desired_nozzle == 2 else 3.3)) + stand_bias, 2.0, 4.2)
 		var goal_xz := Vector3(_bot_target_pos.x + wall_n.x * stand_dist, 0.0, _bot_target_pos.z + wall_n.z * stand_dist)
 		var to_wall_spot := Vector3(goal_xz.x - global_position.x, 0.0, goal_xz.z - global_position.z)
 		if to_wall_spot.length() > 0.30:
-			move_vec = to_wall_spot.normalized() * clampf(to_wall_spot.length() * 0.95, 0.45, 1.0)
+			move_vec = _nav_steer_toward(goal_xz) * clampf(to_wall_spot.length() * 0.95, 0.45, 1.0)
 	elif is_flat_floor:
 		# Demo-tuned FLOOR / CARPET mode: HORIZONTAL fan + 3.6m sweep distance back from active row!
-		var ideal_floor := 3.6 if desired_nozzle == 3 else (3.0 if desired_nozzle == 2 else 3.2)
+		var ideal_floor := clampf((3.6 if desired_nozzle == 3 else (3.0 if desired_nozzle == 2 else 3.2)) + stand_bias, 2.2, 4.5)
 		var flat_to := Vector3(to_tgt.x, 0.0, to_tgt.z)
 		if flat_to.length_squared() > 0.01:
 			var fwd_dir := flat_to.normalized()
@@ -1390,13 +1475,14 @@ func _step_bot(delta: float) -> void:
 		var flat_to := Vector3(to_tgt.x, 0.0, to_tgt.z)
 		if flat_to.length_squared() > 0.01:
 			var fwd_dir := flat_to.normalized()
-			var ideal_dist := 2.6 if obj_center.y >= 2.3 else (2.4 if desired_nozzle == 3 else (2.9 if desired_nozzle == 2 else 3.2))
+			var ideal_dist := clampf((2.6 if obj_center.y >= 2.3 else (2.4 if desired_nozzle == 3 else (2.9 if desired_nozzle == 2 else 3.2))) + stand_bias, 1.6, 4.2)
 			if horiz > ideal_dist + 0.55:
 				move_vec = fwd_dir * 0.95
 			elif horiz < ideal_dist - 0.75 and horiz > 0.25:
 				move_vec = -fwd_dir * 0.65
 
-	var target_v := move_vec * (move_speed * 0.88 * speed_mult)
+	var pace_mult := _get_bot_profile().pace_multiplier
+	var target_v := move_vec * (move_speed * 0.88 * speed_mult * pace_mult)
 	var vel_blend := 1.0 - exp(-4.2 * delta)
 	_bot_vel = _bot_vel.lerp(target_v, vel_blend)
 	velocity.x = _bot_vel.x
@@ -1665,6 +1751,10 @@ func _bot_defer_target(surf: CleanableSurface) -> void:
 
 
 func _bot_is_floor_surface(s: CleanableSurface, sz: Vector3) -> bool:
+	if s.bot_role == CleanableSurface.BotRole.FLOOR:
+		return true
+	if s.bot_role != CleanableSurface.BotRole.AUTO:
+		return false
 	var tl := s.surface_title.to_lower()
 	# Narrow ledges/copings/gutters/jacuzzi rims are NOT ground floors!
 	if tl.find("coping") >= 0 or tl.find("rim") >= 0 or tl.find("gutter") >= 0 or tl.find("sill") >= 0 or tl.find("ledge") >= 0 or tl.find("track") >= 0:
@@ -1673,6 +1763,10 @@ func _bot_is_floor_surface(s: CleanableSurface, sz: Vector3) -> bool:
 
 
 func _bot_is_wall_surface(s: CleanableSurface, sz: Vector3) -> bool:
+	if s.bot_role == CleanableSurface.BotRole.WALL or s.bot_role == CleanableSurface.BotRole.THIN_HORIZ_STRIP:
+		return true
+	if s.bot_role != CleanableSurface.BotRole.AUTO:
+		return false
 	var tl := s.surface_title.to_lower()
 	var pn := s.get_parent().name.to_lower() if s.get_parent() != null else ""
 	# Columns, freestanding pillars, pool copings & jacuzzi rims are multi-sided 3D props (use 360° ring!), NOT 1-sided flat walls!
@@ -1683,86 +1777,122 @@ func _bot_is_wall_surface(s: CleanableSurface, sz: Vector3) -> bool:
 	return named_wall or thin_wide_vert
 
 
+func _infer_category_tag(s: CleanableSurface) -> String:
+	if not s.category_tags.is_empty():
+		return s.category_tags[0].to_lower()
+	if s.is_glass:
+		return "glass"
+	var tl := s.surface_title.to_lower()
+	if tl.find("gutter") >= 0 or tl.find("downspout") >= 0 or tl.find("fascia") >= 0 or tl.find("soffit") >= 0 or tl.find("bracket") >= 0:
+		return "gutters"
+	if tl.find("pool") >= 0 or tl.find("spa") >= 0 or tl.find("jacuzzi") >= 0 or tl.find("skimmer") >= 0:
+		return "pools"
+	if tl.find("coping") >= 0 or tl.find("sill") >= 0 or tl.find("trim") >= 0 or tl.find("lintel") >= 0 or tl.find("cap") >= 0:
+		return "trim"
+	if tl.find("floor") >= 0 or tl.find("patio") >= 0 or tl.find("deck") >= 0 or tl.find("carpet") >= 0 or tl.find("rug") >= 0 or tl.find("tiles") >= 0 or tl.find("sidewalk") >= 0:
+		return "floors"
+	if tl.find("wall") >= 0 or tl.find("siding") >= 0 or tl.find("roof") >= 0 or tl.find("foundation") >= 0:
+		return "walls"
+	if tl.find("chair") >= 0 or tl.find("bench") >= 0 or tl.find("table") >= 0 or tl.find("lounger") >= 0 or tl.find("sofa") >= 0:
+		return "furniture"
+	return "fixtures"
+
+
+func _get_priority_rank(s: CleanableSurface) -> int:
+	if not has_node("/root/GameState"):
+		return 5
+	var gs = get_node("/root/GameState")
+	var cat := _infer_category_tag(s)
+	var idx: int = gs.bot_priority_order.find(cat)
+	return idx if idx >= 0 else gs.bot_priority_order.size()
+
+
+func _is_category_skipped(s: CleanableSurface) -> bool:
+	if not has_node("/root/GameState"):
+		return false
+	var gs = get_node("/root/GameState")
+	return gs.bot_skipped_categories.has(_infer_category_tag(s))
+
+
 func _rebuild_bot_queue() -> void:
-	## Phase 1: ALL 3D props (bins, chairs, loungers, planters, fountains, tables) grouped by prop,
-	##          ordered nearest-neighbor (TSP), parts top-to-bottom.
-	## Phase 2: Huge perimeter walls & horizontal floors LAST so the Bot never starts on random floor spots!
+	## Honors GameState.bot_priority_order, bot_skipped_categories, bot_pinned_target,
+	## and active BotProfile.order_mode + tie_break_randomness (smooth, never sloppy!).
 	_bot_queue.clear()
-	var scene_root := get_tree().current_scene
-	var clusters: Dictionary = {}
-	var big_surfaces: Array = []
+	var prof := _get_bot_profile()
+	var pinned_items: Array[CleanableSurface] = []
+	var pin_name := str(get_node("/root/GameState").bot_pinned_target) if has_node("/root/GameState") else ""
+	var items: Array[CleanableSurface] = []
 
 	for node in get_tree().get_nodes_in_group("cleanable"):
 		if not (node is CleanableSurface):
 			continue
 		var s := node as CleanableSurface
-		if s.is_completed or _bot_skip.has(s.get_instance_id()):
+		if s.is_completed or _bot_skip.has(s.get_instance_id()) or s.bot_role == CleanableSurface.BotRole.DECOR_ONLY:
 			continue
-		var info := s.get_world_bounds_info()
-		var rad := float(info["radius"])
-		var sz: Vector3 = info["size"]
-		var tl := s.surface_title.to_lower()
-		var p_name := s.get_parent().name.to_lower() if s.get_parent() != null else ""
-		# Check for tiny/high gutter clips or flush wall brackets
-		var is_high_trim: bool = (tl.find("gutter") >= 0 or tl.find("bracket") >= 0 or tl.find("collector") >= 0 or tl.find("endcap") >= 0 or tl.find("elbow") >= 0 or tl.find("downspout") >= 0)
-		var is_struct := is_high_trim or (p_name.find("wall") >= 0 or p_name.find("floor") >= 0 or p_name.find("roof") >= 0 or tl.find("wall") >= 0 or tl.find("coping") >= 0 or tl.find("pillar cap") >= 0 or tl.find("floor") >= 0 or tl.find("roof") >= 0 or tl.find("soffit") >= 0 or tl.find("fascia") >= 0 or tl.find("siding") >= 0 or tl.find("foundation") >= 0)
-		var is_big := is_struct or (rad > 4.5) or (maxf(sz.x, sz.z) >= 4.0) or (sz.y <= 0.25 and maxf(sz.x, sz.z) >= 3.5)
-		if is_big:
-			big_surfaces.append(s)
+		if pin_name != "" and s.surface_title == pin_name:
+			pinned_items.append(s)
 			continue
-		var parent := s.get_parent()
-		var key := ""
-		if parent != null and parent != scene_root and parent.name != "LevelGenerator" and parent.name != "GeneratedLevel":
-			key = "grp_" + str(parent.get_instance_id())
-		else:
-			var p := s.global_position
-			key = "cell_%d_%d" % [int(floorf(p.x / 4.5)), int(floorf(p.z / 4.5))]
-		if not clusters.has(key):
-			clusters[key] = {"sum": Vector3.ZERO, "parts": []}
-		var entry: Dictionary = clusters[key]
-		entry["sum"] = (entry["sum"] as Vector3) + s.global_position
-		(entry["parts"] as Array).append(s)
+		if _is_category_skipped(s):
+			continue
+		items.append(s)
 
-	var remaining: Array = []
-	for key in clusters.keys():
-		var e: Dictionary = clusters[key]
-		var pts: Array = e["parts"]
-		var ctr: Vector3 = (e["sum"] as Vector3) / float(pts.size())
-		pts.sort_custom(func(a: CleanableSurface, b: CleanableSurface): return a.global_position.y > b.global_position.y)
-		remaining.append({"center": ctr, "parts": pts})
-
-	# Greedy nearest-neighbor route through ALL 3D props first
+	# Keep items grouped by priority bucket; within each bucket apply BotProfile.order_mode
 	var cursor := global_position
-	while not remaining.is_empty():
-		var best_i := 0
-		var best_d := INF
-		for i in range(remaining.size()):
-			var d := cursor.distance_squared_to((remaining[i] as Dictionary)["center"])
-			if d < best_d:
-				best_d = d
-				best_i = i
-		var picked: Dictionary = remaining[best_i]
-		remaining.remove_at(best_i)
-		cursor = picked["center"]
-		for s in (picked["parts"] as Array):
-			_bot_queue.append(s as CleanableSurface)
+	var buckets: Dictionary = {}
+	for s in items:
+		var rank := _get_priority_rank(s)
+		if not buckets.has(rank):
+			buckets[rank] = []
+		(buckets[rank] as Array).append(s)
 
-	# Append huge walls & floors AFTER all props (walls first, horizontal floors very last!)
-	big_surfaces.sort_custom(func(a: CleanableSurface, b: CleanableSurface):
-		var fa: bool = (a.get_world_bounds_info()["size"] as Vector3).y <= 0.25
-		var fb: bool = (b.get_world_bounds_info()["size"] as Vector3).y <= 0.25
-		if fa != fb:
-			return not fa
-		return cursor.distance_squared_to(a.global_position) < cursor.distance_squared_to(b.global_position)
-	)
-	for s in big_surfaces:
-		_bot_queue.append(s as CleanableSurface)
+	var rank_keys := buckets.keys()
+	rank_keys.sort()
+
+	for s in pinned_items:
+		_bot_queue.append(s)
+	if not pinned_items.is_empty() and has_node("/root/GameState"):
+		get_node("/root/GameState").bot_pinned_target = ""
+
+	for rk in rank_keys:
+		var pool: Array = buckets[rk]
+		match prof.order_mode:
+			BotProfile.OrderMode.TOP_DOWN:
+				pool.sort_custom(func(a: CleanableSurface, b: CleanableSurface):
+					return (a.get_world_bounds_info()["center"] as Vector3).y > (b.get_world_bounds_info()["center"] as Vector3).y
+				)
+				for s in pool:
+					_bot_queue.append(s as CleanableSurface)
+			BotProfile.OrderMode.BIGGEST_FIRST:
+				pool.sort_custom(func(a: CleanableSurface, b: CleanableSurface):
+					return float(a.get_world_bounds_info()["radius"]) > float(b.get_world_bounds_info()["radius"])
+				)
+				for s in pool:
+					_bot_queue.append(s as CleanableSurface)
+			_:
+				# NEAREST_CLUSTER / STRICT_PRIORITY: greedy nearest-neighbor with subtle profile tie-break variance
+				while not pool.is_empty():
+					var best_i := 0
+					var best_score := INF
+					for i in range(pool.size()):
+						var s: CleanableSurface = pool[i]
+						var ctr: Vector3 = s.get_world_bounds_info()["center"]
+						var d := cursor.distance_to(ctr)
+						var jitter := 1.0 + _bot_rng.randf_range(0.0, prof.tie_break_randomness * 0.45)
+						var score := d * jitter
+						if score < best_score:
+							best_score = score
+							best_i = i
+					var picked: CleanableSurface = pool[best_i]
+					pool.remove_at(best_i)
+					cursor = picked.get_world_bounds_info()["center"]
+					_bot_queue.append(picked)
 
 	if _bot_queue.is_empty() and not _bot_skip.is_empty():
 		_bot_skip.clear()
 		for node in get_tree().get_nodes_in_group("cleanable"):
-			if node is CleanableSurface and not (node as CleanableSurface).is_completed:
-				_bot_queue.append(node as CleanableSurface)
+			if node is CleanableSurface and not (node as CleanableSurface).is_completed and (node as CleanableSurface).bot_role != CleanableSurface.BotRole.DECOR_ONLY:
+				if not _is_category_skipped(node as CleanableSurface):
+					_bot_queue.append(node as CleanableSurface)
 
 
 func _pop_next_bot_target() -> CleanableSurface:

@@ -1,0 +1,50 @@
+[gd_scene load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://scripts/cleanable_prefab.gd" id="1_prefab"]
+[ext_resource type="Script" path="res://scripts/cleanable_surface.gd" id="2_surf"]
+
+[node name="RoofEave" type="Node3D"]
+script = ExtResource("1_prefab")
+prefab_id = "roof_eave"
+footprint_size = Vector2(6.0, 0.28)
+clearance_margin = 0.2
+default_bot_role = 3
+category_tags = PackedStringArray("gutters")
+
+[node name="FasciaBoard" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 3.22, 0)
+script = ExtResource("2_surf")
+surface_title = "Roof Eave Fascia"
+mask_resolution = 80
+clean_color = Color(0.92, 0.91, 0.88, 1)
+dirt_color = Color(0.24, 0.2, 0.14, 1)
+grime_accent = Color(0.14, 0.18, 0.1, 1)
+surface_style = 3
+mesh_shape = 3
+box_size = Vector3(6.0, 0.2, 0.08)
+bevel_size = 0.012
+bot_role = 3
+category_tags = PackedStringArray("gutters")
+
+[node name="GutterTrough" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 3.06, 0.07)
+script = ExtResource("2_surf")
+surface_title = "Roof Eave Gutter"
+mask_resolution = 80
+clean_color = Color(0.68, 0.72, 0.76, 1)
+dirt_color = Color(0.24, 0.2, 0.14, 1)
+grime_accent = Color(0.14, 0.18, 0.1, 1)
+surface_style = 5
+mesh_shape = 3
+box_size = Vector3(6.0, 0.12, 0.14)
+bevel_size = 0.012
+bot_role = 3
+category_tags = PackedStringArray("gutters")
+
+[node name="ApproachAnchors" type="Node3D" parent="."]
+
+[node name="FrontRailStart" type="Marker3D" parent="ApproachAnchors"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -2.5, 0, 3.2)
+
+[node name="FrontRailEnd" type="Marker3D" parent="ApproachAnchors"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 2.5, 0, 3.2)

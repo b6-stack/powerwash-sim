@@ -397,33 +397,19 @@ func _spawn_pool_lounger(parent: Node3D, pos: Vector3, yaw: float = 0.0) -> void
 			_add_part(lg, "Lounger Leg", Vector3(lx, 0.14, lz), Vector3.ZERO, METAL, 5, 2, 24, 0.0, 4, 0.02, [0.025, 0.02, 0.27, 8])
 
 
+const PREFAB_INGROUND_POOL := preload("res://prefabs/pools/inground_pool.tscn")
+const PREFAB_JACUZZI := preload("res://prefabs/pools/jacuzzi.tscn")
+
 func _spawn_inground_pool(parent: Node3D, pos: Vector3) -> void:
-	var p := Node3D.new()
+	var p := PREFAB_INGROUND_POOL.instantiate() as Node3D
 	p.name = "InGroundPool"
 	p.position = pos
 	parent.add_child(p)
 	_reserve(pos.x, pos.z, 4.4, 3.2)
 
+	# Stainless steel pool ladder (mounted cleanly at east pool edge) & poolside loungers on patio
 	var pw := 6.2
 	var pd := 4.0
-	# Raised surround deck (top = 0.15) with recessed water (top = 0.11) for zero Z-fighting!
-	_add_part(p, "Pool Deck N", Vector3(0, 0.08, -pd * 0.5 - 0.55), Vector3(pw + 2.2, 0.14, 1.1), Color(0.84, 0.82, 0.78), 1, 3, 80, 0.02)
-	_add_part(p, "Pool Deck S", Vector3(0, 0.08, pd * 0.5 + 0.55), Vector3(pw + 2.2, 0.14, 1.1), Color(0.84, 0.82, 0.78), 1, 3, 80, 0.02)
-	_add_part(p, "Pool Deck W", Vector3(-pw * 0.5 - 0.55, 0.08, 0), Vector3(1.1, 0.14, pd), Color(0.84, 0.82, 0.78), 1, 3, 72, 0.02)
-	_add_part(p, "Pool Deck E", Vector3(pw * 0.5 + 0.55, 0.08, 0), Vector3(1.1, 0.14, pd), Color(0.84, 0.82, 0.78), 1, 3, 72, 0.02)
-
-	# Glossy aqua ceramic mosaic coping rim (top = 0.23)
-	var aqua_tile := Color(0.30, 0.74, 0.88)
-	_add_part(p, "Pool Coping N", Vector3(0, 0.17, -pd * 0.5 - 0.14), Vector3(pw + 0.56, 0.12, 0.30), aqua_tile, 11, 3, 64, 0.02)
-	_add_part(p, "Pool Coping S", Vector3(0, 0.17, pd * 0.5 + 0.14), Vector3(pw + 0.56, 0.12, 0.30), aqua_tile, 11, 3, 64, 0.02)
-	_add_part(p, "Pool Coping W", Vector3(-pw * 0.5 - 0.14, 0.17, 0), Vector3(0.30, 0.12, pd), aqua_tile, 11, 3, 64, 0.02)
-	_add_part(p, "Pool Coping E", Vector3(pw * 0.5 + 0.14, 0.17, 0), Vector3(0.30, 0.12, pd), aqua_tile, 11, 3, 64, 0.02)
-
-	# Opaque glossy water surface cleanly recessed inside coping (top = 0.11, well below 0.15/0.23)
-	_add_decor_box(p, Vector3(0, 0.09, 0), Vector3(pw - 0.04, 0.04, pd - 0.04), Color(0.14, 0.62, 0.80), 0.08, 0.15)
-	_add_decor_box(p, Vector3(-pw * 0.5 + 0.45, 0.12, -pd * 0.5 + 0.7), Vector3(0.85, 0.03, 1.3), Color(0.28, 0.76, 0.90), 0.14)
-
-	# Stainless steel pool ladder (two rails + curved handles + 3 rungs)
 	var lx := pw * 0.5 - 0.38
 	for lz in [-0.26, 0.26]:
 		_add_part(p, "Pool Ladder Rail", Vector3(lx + 0.26, 0.52, lz), Vector3.ZERO, METAL_LIGHT, 5, 2, 28, 0.0, 4, 0.02, [0.028, 0.028, 0.84, 10])
@@ -431,10 +417,6 @@ func _spawn_inground_pool(parent: Node3D, pos: Vector3) -> void:
 		_add_part(p, "Pool Ladder Drop", Vector3(lx - 0.16, 0.52, lz), Vector3.ZERO, METAL_LIGHT, 5, 2, 28, 0.0, 4, 0.02, [0.026, 0.026, 0.82, 10])
 	for ry in [0.24, 0.48]:
 		_add_part(p, "Pool Ladder Rung", Vector3(lx - 0.16, ry, 0), Vector3(0.08, 0.03, 0.52), METAL_LIGHT, 5, 3, 24, 0.008)
-
-	# Skimmer drain grates & poolside loungers (deck top = 0.15, patio top = 0.0)
-	_add_part(p, "Pool Skimmer N", Vector3(-1.4, 0.165, -pd * 0.5 - 0.55), Vector3(0.46, 0.03, 0.46), GRATE, 8, 3, 36, 0.006, 4, 0.02, [], [], false, Vector3.ZERO, 2.0)
-	_add_part(p, "Pool Skimmer S", Vector3(1.4, 0.165, pd * 0.5 + 0.55), Vector3(0.46, 0.03, 0.46), GRATE, 8, 3, 36, 0.006, 4, 0.02, [], [], false, Vector3.ZERO, 2.0)
 	_spawn_pool_lounger(p, Vector3(-1.5, 0.0, pd * 0.5 + 2.15), 180)
 	_spawn_pool_lounger(p, Vector3(0.4, 0.0, pd * 0.5 + 2.15), 180)
 
@@ -464,25 +446,11 @@ func _spawn_aboveground_pool(parent: Node3D, pos: Vector3) -> void:
 
 
 func _spawn_jacuzzi(parent: Node3D, pos: Vector3) -> void:
-	var j := Node3D.new()
+	var j := PREFAB_JACUZZI.instantiate() as Node3D
 	j.name = "CedarJacuzzi"
 	j.position = pos
 	parent.add_child(j)
 	_reserve(pos.x, pos.z, 2.1, 2.1)
-
-	# Elevated cedar hot tub cabinet + dark beveled lip + bubbling turquoise spa water
-	_add_part(j, "Spa Base Trim", Vector3(0, 0.06, 0), Vector3(2.36, 0.10, 2.36), WOOD_DARK, 3, 3, 56, 0.015)
-	_add_part(j, "Spa Cedar Skirt", Vector3(0, 0.50, 0), Vector3(2.26, 0.82, 2.26), WOOD, 3, 4, 80, 0.015, 5, 0.018)
-	_add_part(j, "Spa Rim Coping", Vector3(0, 0.96, 0), Vector3(2.42, 0.12, 2.42), Color(0.28, 0.26, 0.24), 4, 3, 64, 0.03)
-	_add_decor_box(j, Vector3(0, 1.055, 0), Vector3(1.94, 0.06, 1.94), Color(0.18, 0.76, 0.88), 0.08, 0.12, Color(0.14, 0.58, 0.74), 0.45)
-	# 2-tier wooden entry steps
-	_add_part(j, "Spa Step Top", Vector3(0, 0.42, 1.38), Vector3(1.18, 0.08, 0.36), WOOD, 3, 3, 40, 0.012)
-	_add_part(j, "Spa Step Low", Vector3(0, 0.20, 1.70), Vector3(1.18, 0.08, 0.36), WOOD_DARK, 3, 3, 40, 0.012)
-	_add_part(j, "Spa Step Support", Vector3(0, 0.19, 1.48), Vector3(1.06, 0.36, 0.58), WOOD_DARK, 3, 3, 40, 0.012)
-	# Privacy slatted screen behind hot tub
-	_add_part(j, "Spa Screen Post L", Vector3(-1.26, 1.05, -1.22), Vector3(0.10, 2.08, 0.10), WOOD_DARK, 3, 3, 32, 0.012)
-	_add_part(j, "Spa Screen Post R", Vector3(1.26, 1.05, -1.22), Vector3(0.10, 2.08, 0.10), WOOD_DARK, 3, 3, 32, 0.012)
-	_add_part(j, "Spa Privacy Slats", Vector3(0, 1.25, -1.22), Vector3(2.42, 1.46, 0.06), WOOD, 3, 4, 64, 0.01, 6, 0.04)
 
 
 # ─── Theme 1: Office Courtyard Plaza ──────────────────────────────────────────

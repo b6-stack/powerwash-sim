@@ -3,7 +3,36 @@ extends Node
 ## Global game state, persistent options, bankroll, scoring, and job configuration.
 
 const SAVE_PATH := "user://powerwash_save.cfg"
-const APP_VERSION := "v0.9.31"
+const APP_VERSION := "v0.9.33"
+
+const DEFAULT_PRIORITY_CATEGORIES := ["glass", "furniture", "fixtures", "pools", "trim", "gutters", "walls", "floors"]
+
+const BOT_PRIORITY_PRESETS := {
+	"props_first": {
+		"label": "Props First",
+		"order": ["glass", "furniture", "fixtures", "pools", "trim", "gutters", "walls", "floors"],
+	},
+	"top_down": {
+		"label": "Top-to-Bottom",
+		"order": ["gutters", "walls", "glass", "trim", "furniture", "fixtures", "pools", "floors"],
+	},
+	"glass_highlights": {
+		"label": "Glass & Highlights",
+		"order": ["glass", "furniture", "fixtures", "trim", "pools", "gutters", "walls", "floors"],
+	},
+	"big_first": {
+		"label": "Big Surfaces First",
+		"order": ["floors", "walls", "pools", "furniture", "glass", "trim", "gutters", "fixtures"],
+	},
+}
+
+const BOT_PROFILE_PATHS := [
+	"res://resources/bot_profiles/pro.tres",
+	"res://resources/bot_profiles/methodical.tres",
+	"res://resources/bot_profiles/speedrunner.tres",
+	"res://resources/bot_profiles/detailer.tres",
+	"res://resources/bot_profiles/laid_back.tres",
+]
 
 const VISION_PALETTES := [
 	{
@@ -155,6 +184,7 @@ const FIXED_LEVELS := [
 ]
 
 signal settings_changed
+signal bot_config_changed
 signal money_changed(new_amount: int)
 signal upgrades_changed
 
@@ -180,6 +210,11 @@ var free_play_max_upgrades: bool = true # Toggleable live inside Pause Menu duri
 var bot_mode: bool = false # Started with Auto-Clean Bot enabled (disables career cash payout)
 var bot_active: bool = false # Live ON/OFF toggle for the autonomous cleaning bot
 var bot_speed: float = 1.0 # 1.0x / 1.5x / 2.2x multiplier for Bot move/turn speed
+var bot_profile_id: String = "pro"
+var bot_priority_order: PackedStringArray = PackedStringArray(DEFAULT_PRIORITY_CATEGORIES)
+var bot_skipped_categories: PackedStringArray = PackedStringArray()
+var bot_pinned_target: String = "" # Optional surface_title override ("Pin Next")
+var _bot_profiles_cache: Array[BotProfile] = []
 var current_level_id: String = "backyard"
 var current_title: String = "Backyard Patio & House"
 var proc_theme: String = "office_courtyard"
@@ -573,6 +608,80 @@ func get_vision_time_mult() -> float:
 	return vals[clampi(lv, 0, vals.size() - 1)]
 
 
+func get_bot_profiles() -> Array[BotProfile]:
+	if _bot_profiles_cache.is_empty():
+		for path in BOT_PROFILE_PATHS:
+			if ResourceLoader.exists(path):
+				var res = load(path)
+				if res is BotProfile:
+					_bot_profiles_cache.append(res as BotProfile)
+		if _bot_profiles_cache.is_empty():
+			_bot_profiles_cache.append(BotProfile.create_default_pro())
+	return _bot_profiles_cache
+
+
+func get_active_bot_profile() -> BotProfile:
+	for p in get_bot_profiles():
+		if p.id == bot_profile_id:
+			return p
+	var all_p := get_bot_profiles()
+	return all_p[0] if not all_p.is_empty() else BotProfile.create_default_pro()
+
+
+func set_bot_profile(profile_id: String, apply_default_order: bool = true) -> void:
+	bot_profile_id = profile_id
+	if apply_default_order:
+		var prof := get_active_bot_profile()
+		if not prof.default_priority_order.is_empty():
+			bot_priority_order = prof.default_priority_order.duplicate()
+	save_data()
+	bot_config_changed.emit()
+
+
+func apply_priority_preset(preset_id: String) -> void:
+	if not BOT_PRIORITY_PRESETS.has(preset_id):
+		return
+	bot_priority_order = PackedStringArray(BOT_PRIORITY_PRESETS[preset_id]["order"])
+	save_data()
+	bot_config_changed.emit()
+
+
+func move_priority_category(idx: int, delta: int) -> void:
+	var n := bot_priority_order.size()
+	var target := clampi(idx + delta, 0, n - 1)
+	if idx < 0 or idx >= n or target == idx:
+		return
+	var arr: Array[String] = []
+	for s in bot_priority_order:
+		arr.append(s)
+	var item := arr[idx]
+	arr.remove_at(idx)
+	arr.insert(target, item)
+	bot_priority_order = PackedStringArray(arr)
+	save_data()
+	bot_config_changed.emit()
+
+
+func toggle_skip_category(cat: String) -> void:
+	var arr: Array[String] = []
+	var found := false
+	for s in bot_skipped_categories:
+		if s == cat:
+			found = true
+		else:
+			arr.append(s)
+	if not found:
+		arr.append(cat)
+	bot_skipped_categories = PackedStringArray(arr)
+	save_data()
+	bot_config_changed.emit()
+
+
+func pin_bot_target(surface_title: String) -> void:
+	bot_pinned_target = surface_title
+	bot_config_changed.emit()
+
+
 func save_data() -> void:
 	var cfg := ConfigFile.new()
 	cfg.set_value("progress", "money", money)
@@ -586,6 +695,9 @@ func save_data() -> void:
 	cfg.set_value("options", "touch_controls_mode", touch_controls_mode)
 	cfg.set_value("options", "vision_palette", vision_palette)
 	cfg.set_value("options", "show_target_hud", show_target_hud)
+	cfg.set_value("bot", "profile_id", bot_profile_id)
+	cfg.set_value("bot", "priority_order", bot_priority_order)
+	cfg.set_value("bot", "skipped_categories", bot_skipped_categories)
 	cfg.save(SAVE_PATH)
 
 
@@ -606,3 +718,14 @@ func load_data() -> void:
 	touch_controls_mode = int(cfg.get_value("options", "touch_controls_mode", 0))
 	vision_palette = clampi(int(cfg.get_value("options", "vision_palette", 0)), 0, VISION_PALETTES.size() - 1)
 	show_target_hud = bool(cfg.get_value("options", "show_target_hud", true))
+	bot_profile_id = str(cfg.get_value("bot", "profile_id", "pro"))
+	var po = cfg.get_value("bot", "priority_order", DEFAULT_PRIORITY_CATEGORIES)
+	if po is PackedStringArray and po.size() > 0:
+		bot_priority_order = po
+	elif po is Array and po.size() > 0:
+		bot_priority_order = PackedStringArray(po)
+	var sc = cfg.get_value("bot", "skipped_categories", PackedStringArray())
+	if sc is PackedStringArray:
+		bot_skipped_categories = sc
+	elif sc is Array:
+		bot_skipped_categories = PackedStringArray(sc)
