@@ -95,6 +95,8 @@ var _bot_facing_dirty: bool = true
 var _bot_view_stall_t: float = 0.0
 var _bot_orbit_moving: bool = false
 var _bot_probe_sphere: SphereShape3D
+var _bot_base_cam_y: float = 0.65
+var _bot_cam_y_inited: bool = false
 
 # Dynamic spray VFX nodes
 var _jet_mesh_inst: MeshInstance3D
@@ -1094,6 +1096,8 @@ func _step_bot(delta: float) -> void:
 			bot_status_changed.emit("All Clean!", 1.0, "")
 			set_spraying(false)
 			_bot_spray_hold_t = 0.0
+			if camera and _bot_cam_y_inited:
+				camera.position.y = lerpf(camera.position.y, _bot_base_cam_y, 1.0 - exp(-5.0 * delta))
 			_bot_vel = _bot_vel.lerp(Vector3.ZERO, 1.0 - exp(-4.0 * delta))
 			velocity.x = _bot_vel.x
 			velocity.z = _bot_vel.z
@@ -1133,7 +1137,7 @@ func _step_bot(delta: float) -> void:
 			_bot_view_stall_t += delta
 
 	if not is_huge_surface:
-		var need_replan := ((not _bot_facing_dirty and not _bot_orbit_moving) or _bot_view_stall_t >= 2.8)
+		var need_replan := ((not _bot_facing_dirty and not _bot_orbit_moving) or _bot_view_stall_t >= 1.6)
 		if need_replan:
 			if _bot_ring_goal_slot >= 0 and _bot_ring_goal_slot < _bot_ring.size():
 				_bot_ring[_bot_ring_goal_slot]["tried"] = true
@@ -1155,20 +1159,30 @@ func _step_bot(delta: float) -> void:
 		set_spraying(false)
 		return
 
-	# Smart nozzle escalation: Wide -> Medium -> Narrow -> 0° Pinpoint for slats & final specks!
+	# Smart nozzle escalation: thin parts (chair legs, rails) use 15° Narrow so the fan wraps cleanly around the shaft!
 	if _tool_idx != ToolType.WASHER:
 		select_tool(ToolType.WASHER)
 	var is_detailed := _bot_target.is_slat_or_detailed()
+	var is_thin_or_low: bool = (not is_huge_surface) and (obj_rad < 0.25 or obj_center.y < 0.68)
 	var desired_nozzle := 3
-	if _bot_view_stall_t >= 1.5 or cur_ratio >= 0.89:
+	if (_bot_view_stall_t >= 1.5 or cur_ratio >= 0.89) and obj_rad >= 0.14:
 		desired_nozzle = 0
-	elif cur_ratio >= 0.72 or (is_detailed and cur_ratio >= 0.55):
+	elif cur_ratio >= 0.72 or is_thin_or_low or (is_detailed and cur_ratio >= 0.55):
 		desired_nozzle = 1
 	elif cur_ratio >= 0.48 and not is_huge_surface:
 		desired_nozzle = 2
 	if _nozzle_idx != desired_nozzle:
 		_nozzle_idx = desired_nozzle
 		_apply_nozzle_visuals()
+
+	# Human-like smooth crouching for low surfaces (chair legs, bottom slats, low curbs) so Bot sees under furniture!
+	if camera:
+		if not _bot_cam_y_inited:
+			_bot_base_cam_y = camera.position.y
+			_bot_cam_y_inited = true
+		var want_crouch := (not is_flat_floor) and (_bot_target_pos.y < 0.62 or obj_center.y < 0.58)
+		var target_cam_y := (_bot_base_cam_y - 0.48) if want_crouch else _bot_base_cam_y
+		camera.position.y = lerpf(camera.position.y, target_cam_y, 1.0 - exp(-5.0 * delta))
 
 	var eye := camera.global_position if camera else (global_position + Vector3(0, 1.55, 0))
 
@@ -1181,7 +1195,7 @@ func _step_bot(delta: float) -> void:
 	var dist := to_tgt.length()
 	var horiz := Vector2(to_tgt.x, to_tgt.z).length()
 	var target_yaw := atan2(-to_tgt.x, -to_tgt.z)
-	var target_pitch := clampf(atan2(to_tgt.y, maxf(0.05, horiz)), -1.16, 1.02)
+	var target_pitch := clampf(atan2(to_tgt.y, maxf(0.05, horiz)), -1.28, 1.08)
 
 	var rot_blend := 1.0 - exp(-8.5 * speed_mult * delta)
 	_yaw = lerp_angle(_yaw, target_yaw, rot_blend)
@@ -1294,8 +1308,10 @@ func _build_bot_ring_map(surf: CleanableSurface) -> void:
 	_bot_ring_center = ctr
 
 	var space := get_world_3d().direct_space_state
-	var r_far := clampf(rad + 3.0, 3.3, 5.0)
-	var r_near := clampf(rad + 1.85, 2.25, 3.6)
+	var is_low_or_thin: bool = (rad < 0.25 or ctr.y < 0.68)
+	var r_far := clampf(rad + (1.75 if is_low_or_thin else 3.0), 1.95 if is_low_or_thin else 3.3, 3.0 if is_low_or_thin else 5.0)
+	var r_near := clampf(rad + (1.15 if is_low_or_thin else 1.85), 1.35 if is_low_or_thin else 2.25, 2.2 if is_low_or_thin else 3.6)
+	var probe_eye_h := 1.08 if is_low_or_thin else 1.55
 	var self_rids := [get_rid()]
 	for ch in surf.get_children():
 		if ch is CollisionObject3D:
@@ -1334,7 +1350,7 @@ func _build_bot_ring_map(surf: CleanableSurface) -> void:
 				continue
 
 			# 3. Clean line-of-sight check from candidate eye directly to target object!
-			var c_eye := stand_pos + Vector3(0, 1.55, 0)
+			var c_eye := stand_pos + Vector3(0, probe_eye_h, 0)
 			var lq := PhysicsRayQueryParameters3D.create(c_eye, ctr)
 			lq.collision_mask = 1
 			lq.exclude = self_rids

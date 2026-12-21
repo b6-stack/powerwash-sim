@@ -308,14 +308,14 @@ func bake_reachability(use_physics_probe: bool = true) -> Dictionary:
 
 		_rasterize_tri_uv(geo_buf, res, uv0, uv1, uv2)
 
-		# Occlusion probe: catches inner lounger/bench slat gaps (2.5cm apart!) and flush wall backs!
+		# Occlusion probe: catches inner slat gaps (2.5cm), flush wall backs, AND leg caps buried inside seats!
 		var occluded := false
 		if space != null:
-			var p_start := wc + wn * 0.008
+			var p_start := wc + wn * 0.012
 			var p_end := wc + wn * 0.090
 			var q := PhysicsRayQueryParameters3D.create(p_start, p_end)
 			q.collision_mask = 1
-			q.hit_back_faces = false
+			q.hit_back_faces = true
 			var hit := space.intersect_ray(q)
 			if not hit.is_empty():
 				occluded = true
@@ -527,9 +527,18 @@ func get_dirty_point_from_view(prefer_pos: Vector3) -> Dictionary:
 			var py := clampi(int(uv_p.y * float(res)), 0, res - 1)
 			if _mask_image.get_pixel(px, py).r < 0.85:
 				var wp := to_global(v0 * bc.x + v1 * bc.y + v2 * bc.z)
+				# For ultra-thin cylinders/legs (r < 0.12m), pull aim point toward the shaft center axis
+				# so rays strike squarely on the leg instead of skimming off a 2cm rim into air!
+				# For thin chair/table legs, keep wp slightly centered (0.35) so rays hit cleanly without losing which side is dirty
+				if mesh_shape == 2 and maxf(cyl_top_radius, cyl_bottom_radius) < 0.12:
+					var axis_local := Vector3(0.0, (v0 * bc.x + v1 * bc.y + v2 * bc.z).y, 0.0)
+					wp = wp.lerp(to_global(axis_local), 0.35)
 				var to_cam := prefer_pos - wp
 				var d := to_cam.length()
 				var dot_f := world_n.dot(to_cam.normalized()) if d > 0.05 else 1.0
+				# On thin chair/table legs, ignore tiny 2cm top/bottom end-caps tucked against seats!
+				if mesh_shape == 2 and maxf(cyl_top_radius, cyl_bottom_radius) < 0.12 and absf(world_n.y) > 0.65:
+					continue
 				if dot_f > 0.12:
 					var row_band := 0.0
 					var horiz_key := 0.0
@@ -600,8 +609,9 @@ func apply_spray_world(world_pos: Vector3, world_normal: Vector3, world_radius: 
 	var uv: Vector2 = m["uv"]
 	if uv.x < 0.0:
 		return
-	var ru := clampf(world_radius / maxf(0.05, float(m["m_per_u"])), 0.0005, 0.14)
-	var rv := clampf(world_radius / maxf(0.05, float(m["m_per_v"])), 0.0005, 0.14)
+	var max_ru := 0.55 if (mesh_shape == 2 and maxf(cyl_top_radius, cyl_bottom_radius) < 0.12) else 0.22
+	var ru := clampf(world_radius / maxf(0.05, float(m["m_per_u"])), 0.0005, max_ru)
+	var rv := clampf(world_radius / maxf(0.05, float(m["m_per_v"])), 0.0005, 0.22)
 	_paint_ellipse(uv, ru, rv, strength)
 
 
