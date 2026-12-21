@@ -80,6 +80,9 @@ var _bot_sweep_t: float = 0.0
 var _bot_queue: Array[CleanableSurface] = []
 var _bot_orbit_angle: float = 0.0
 var _bot_hud_t: float = 0.0
+var _bot_aim_pos: Vector3 = Vector3.ZERO
+var _bot_aim_inited: bool = false
+var _bot_vel: Vector3 = Vector3.ZERO
 
 # Dynamic spray VFX nodes
 var _jet_mesh_inst: MeshInstance3D
@@ -1036,12 +1039,16 @@ func _step_bot(delta: float) -> void:
 				_bot_orbit_angle = atan2(global_position.z - c.z, global_position.x - c.x)
 		if _bot_target != null:
 			_bot_target_pos = _bot_target.get_dirty_world_point(camera.global_position if camera else global_position)
-			_bot_retarget_t = 0.50
+			if not _bot_aim_inited:
+				_bot_aim_pos = _bot_target_pos
+				_bot_aim_inited = true
+			_bot_retarget_t = 1.20
 		else:
 			bot_status_changed.emit("All Clean!", 1.0, "")
 			set_spraying(false)
-			velocity.x = 0.0
-			velocity.z = 0.0
+			_bot_vel = _bot_vel.lerp(Vector3.ZERO, 1.0 - exp(-4.0 * delta))
+			velocity.x = _bot_vel.x
+			velocity.z = _bot_vel.z
 			move_and_slide()
 			return
 
@@ -1082,64 +1089,80 @@ func _step_bot(delta: float) -> void:
 	var obj_rad: float = float(binfo["radius"])
 	var is_huge_surface: bool = obj_rad > 4.5
 
-	# Aim directly at the actual dirty patch with a gentle human-like horizontal sweep
-	var sweep_off := Vector3(sin(_bot_sweep_t * 2.8) * 0.18, cos(_bot_sweep_t * 1.9) * 0.10, 0.0)
-	var aim_pt := _bot_target_pos + sweep_off
+	# Smoothly glide the aim point toward the real dirty patch (eliminates snap-jerking!)
+	var aim_blend := 1.0 - exp(-2.4 * speed_mult * delta)
+	_bot_aim_pos = _bot_aim_pos.lerp(_bot_target_pos, aim_blend)
+
+	# Calm camera-relative sweeping motion across the surface
+	var cam_right := camera.global_transform.basis.x if camera else global_transform.basis.x
+	var cam_up := camera.global_transform.basis.y if camera else Vector3.UP
+	var sweep_off := cam_right * (sin(_bot_sweep_t * 1.15) * 0.28) + cam_up * (cos(_bot_sweep_t * 0.72) * 0.12)
+	var aim_pt := _bot_aim_pos + sweep_off
 	var to_tgt := aim_pt - eye
 	var dist := to_tgt.length()
 	var horiz := Vector2(to_tgt.x, to_tgt.z).length()
 	var target_yaw := atan2(-to_tgt.x, -to_tgt.z)
-	var target_pitch := clampf(atan2(to_tgt.y, maxf(0.05, horiz)), -1.18, 1.08)
+	var target_pitch := clampf(atan2(to_tgt.y, maxf(0.05, horiz)), -1.12, 1.02)
 
-	var turn_rate := 5.2 * speed_mult
-	_yaw = lerp_angle(_yaw, target_yaw, minf(1.0, delta * turn_rate))
-	_pitch = lerpf(_pitch, target_pitch, minf(1.0, delta * turn_rate))
+	# Silky frame-rate-independent exponential camera turning
+	var rot_blend := 1.0 - exp(-2.8 * speed_mult * delta)
+	_yaw = lerp_angle(_yaw, target_yaw, rot_blend)
+	_pitch = lerpf(_pitch, target_pitch, rot_blend)
 	rotation.y = _yaw
 	if camera:
 		camera.rotation.x = _pitch
 
-	# Movement: orbit smoothly around compact objects to hit all sides; walk along huge walls/floors!
+	# Generous comfortable standoff distance so we see the whole object (never face-hugging!)
 	var move_vec := Vector3.ZERO
+	var flat_center := Vector3(obj_center.x - global_position.x, 0.0, obj_center.z - global_position.z)
+	var center_dist := flat_center.length()
+	var safe_min_dist := clampf(obj_rad + 2.1, 2.75, 4.2) if not is_huge_surface else 2.8
+
 	if _bot_strafe_t > 0.0:
 		_bot_strafe_t -= delta
-		var flat := Vector3(to_tgt.x, 0.0, to_tgt.z)
-		var fdir := flat.normalized() if flat.length_squared() > 0.01 else Vector3.FORWARD
+		var fdir := flat_center.normalized() if center_dist > 0.05 else Vector3.FORWARD
 		var sdir := Vector3(-fdir.z, 0.0, fdir.x) * _bot_strafe_dir
-		move_vec = (sdir + fdir * 0.25).normalized()
+		move_vec = (sdir * 0.85 - fdir * 0.35).normalized()
 	elif not is_huge_surface:
-		var orbit_r := clampf(obj_rad + 1.85, 2.2, 4.4)
-		# Gently advance around the focused object so front, sides, and back get washed cleanly!
-		_bot_orbit_angle += delta * 0.42 * speed_mult * _bot_strafe_dir
+		var orbit_r := clampf(obj_rad + 3.0, 3.6, 5.4)
+		# Slow, graceful orbit around the object
+		_bot_orbit_angle += delta * 0.24 * speed_mult * _bot_strafe_dir
 		var goal := Vector3(obj_center.x + cos(_bot_orbit_angle) * orbit_r, global_position.y, obj_center.z + sin(_bot_orbit_angle) * orbit_r)
 		var to_goal := Vector3(goal.x - global_position.x, 0.0, goal.z - global_position.z)
-		if to_goal.length() > 0.35:
-			move_vec = to_goal.normalized()
+		if to_goal.length() > 0.45:
+			move_vec = to_goal.normalized() * clampf(to_goal.length() * 0.65, 0.28, 0.88)
+		# Extra cushion: gently back up if somehow too close to the object
+		if center_dist < safe_min_dist and center_dist > 0.05:
+			move_vec = (move_vec - flat_center.normalized() * 1.15).normalized() * 0.72
 	else:
-		var ideal_dist := 3.4 if desired_nozzle == 3 else (2.5 if desired_nozzle == 2 else 2.0)
+		var ideal_dist := 4.6 if desired_nozzle == 3 else (3.8 if desired_nozzle == 2 else 3.1)
 		var flat_to := Vector3(to_tgt.x, 0.0, to_tgt.z)
 		if flat_to.length_squared() > 0.01:
 			var fwd_dir := flat_to.normalized()
-			if horiz > ideal_dist + 0.6:
-				move_vec = fwd_dir
-			elif horiz < ideal_dist - 0.85 and horiz > 0.2:
-				move_vec = -fwd_dir * 0.5
+			if horiz > ideal_dist + 0.75:
+				move_vec = fwd_dir * 0.82
+			elif horiz < ideal_dist - 0.80 and horiz > 0.2:
+				move_vec = -fwd_dir * 0.65
 			else:
-				# Lateral sweep along wide walls/floors
-				move_vec = Vector3(-fwd_dir.z, 0.0, fwd_dir.x) * 0.45 * sin(_bot_sweep_t * 0.65)
+				move_vec = Vector3(-fwd_dir.z, 0.0, fwd_dir.x) * 0.35 * sin(_bot_sweep_t * 0.48)
 
-	velocity.x = move_vec.x * move_speed * speed_mult
-	velocity.z = move_vec.z * move_speed * speed_mult
+	# Smoothly damped velocity (no instant start/stop snaps!)
+	var target_v := move_vec * (move_speed * 0.82 * speed_mult)
+	var vel_blend := 1.0 - exp(-3.4 * delta)
+	_bot_vel = _bot_vel.lerp(target_v, vel_blend)
+	velocity.x = _bot_vel.x
+	velocity.z = _bot_vel.z
 	if not is_on_floor():
 		velocity.y -= 15.0 * delta
 	else:
 		velocity.y = 0.0
 	move_and_slide()
 
-	if move_vec.length_squared() > 0.1:
-		if global_position.distance_squared_to(_bot_last_pos) < 0.0004:
+	if move_vec.length_squared() > 0.08:
+		if global_position.distance_squared_to(_bot_last_pos) < 0.00025:
 			_bot_stuck_t += delta
-			if _bot_stuck_t > 0.70:
-				_bot_strafe_t = 0.75
+			if _bot_stuck_t > 1.25:
+				_bot_strafe_t = 1.35
 				_bot_strafe_dir = -_bot_strafe_dir
 				_bot_stuck_t = 0.0
 		else:
