@@ -3,6 +3,64 @@ extends Node
 ## Global game state, persistent options, bankroll, scoring, and job configuration.
 
 const SAVE_PATH := "user://powerwash_save.cfg"
+const APP_VERSION := "v0.9.0"
+
+const STORE_ITEMS := [
+	{
+		"id": "nozzle_pressure",
+		"title": "High-Pressure Pump",
+		"badge": "NOZZLE",
+		"desc": "Boosts washer cleaning power (+25%/lv) and jet reach (+0.5m/lv).",
+		"max_level": 3,
+		"costs": [250, 500, 900],
+		"tiers": ["1.0x Power", "1.25x Power • +0.5m", "1.50x Power • +1.0m", "1.75x Power • +1.5m"],
+	},
+	{
+		"id": "nozzle_swath",
+		"title": "Pro Fan Nozzles",
+		"badge": "NOZZLE",
+		"desc": "Widens effective washer swath (+14%/lv) with softer edge drop-off.",
+		"max_level": 3,
+		"costs": [300, 600, 1000],
+		"tiers": ["1.0x Width", "1.14x Width", "1.28x Width", "1.42x Width"],
+	},
+	{
+		"id": "soap_formula",
+		"title": "Turbo Degreaser Soap",
+		"badge": "SOAP",
+		"desc": "Stronger foam boost, wider coat radius, and slower foam wash-off.",
+		"max_level": 3,
+		"costs": [200, 450, 800],
+		"tiers": ["0.38m • 1.15x Boost", "0.44m • 1.45x Boost", "0.50m • 1.75x Boost", "0.56m • 2.05x Boost"],
+	},
+	{
+		"id": "bucket_pro",
+		"title": "Wide Rinse Bucket",
+		"badge": "BUCKET",
+		"desc": "Faster slosh recharge, wider rinse wave, and less heavy sludge buildup.",
+		"max_level": 3,
+		"costs": [180, 380, 700],
+		"tiers": ["0.72s CD • 1.0x Sludge", "0.58s CD • 0.8x Sludge", "0.45s CD • 0.6x Sludge", "0.34s CD • 0.4x Sludge"],
+	},
+	{
+		"id": "mop_tool",
+		"title": "Microfiber Scrub Mop",
+		"badge": "TOOL 4",
+		"desc": "Lv 1 unlocks Tool 4 (Mop) — scrubs sludge & grime up close with zero slosh mess!",
+		"max_level": 3,
+		"costs": [350, 550, 850],
+		"tiers": ["Locked", "Unlocked • 0.34m Pad", "Pro Pad • 0.44m", "Master Pad • 0.56m"],
+	},
+	{
+		"id": "vision_efficiency",
+		"title": "Eco Thermal Lens",
+		"badge": "VISION",
+		"desc": "Reduces Clean-o-Vision timer acceleration penalty while spotting grime.",
+		"max_level": 2,
+		"costs": [400, 800],
+		"tiers": ["3.0x Time Penalty", "2.2x Time Penalty", "1.6x Time Penalty"],
+	},
+]
 
 const FIXED_LEVELS := [
 	{
@@ -71,11 +129,13 @@ const FIXED_LEVELS := [
 
 signal settings_changed
 signal money_changed(new_amount: int)
+signal upgrades_changed
 
 # Persistent player progression
 var money: int = 0
 var jobs_completed: int = 0
 var best_scores: Dictionary = {}
+var upgrade_levels: Dictionary = {}
 
 # Options
 var volume: float = 0.85
@@ -357,11 +417,98 @@ func record_job_result(reward: Dictionary) -> void:
 	save_data()
 
 
+func get_upgrade_level(id: String) -> int:
+	return int(upgrade_levels.get(id, 0))
+
+
+func get_upgrade_cost(id: String) -> int:
+	for item in STORE_ITEMS:
+		if item["id"] == id:
+			var lv := get_upgrade_level(id)
+			var costs: Array = item["costs"]
+			if lv >= int(item["max_level"]) or lv >= costs.size():
+				return -1
+			return int(costs[lv])
+	return -1
+
+
+func buy_upgrade(id: String) -> bool:
+	var cost := get_upgrade_cost(id)
+	if cost < 0 or money < cost:
+		return false
+	money -= cost
+	upgrade_levels[id] = get_upgrade_level(id) + 1
+	money_changed.emit(money)
+	upgrades_changed.emit()
+	save_data()
+	return true
+
+
+func get_washer_strength_mult() -> float:
+	return 1.0 + 0.25 * float(get_upgrade_level("nozzle_pressure"))
+
+
+func get_washer_range_bonus() -> float:
+	return 0.5 * float(get_upgrade_level("nozzle_pressure"))
+
+
+func get_washer_radius_mult() -> float:
+	return 1.0 + 0.14 * float(get_upgrade_level("nozzle_swath"))
+
+
+func get_soap_radius() -> float:
+	return 0.38 + 0.06 * float(get_upgrade_level("soap_formula"))
+
+
+func get_soap_boost_mult() -> float:
+	return 1.15 + 0.30 * float(get_upgrade_level("soap_formula"))
+
+
+func get_soap_fade_rate() -> float:
+	return maxf(0.28, 0.65 - 0.11 * float(get_upgrade_level("soap_formula")))
+
+
+func get_bucket_cooldown() -> float:
+	var lv := get_upgrade_level("bucket_pro")
+	var vals := [0.72, 0.58, 0.45, 0.34]
+	return vals[clampi(lv, 0, vals.size() - 1)]
+
+
+func get_bucket_radius_uv() -> float:
+	return 0.105 + 0.02 * float(get_upgrade_level("bucket_pro"))
+
+
+func get_bucket_sludge_mult() -> float:
+	return maxf(0.35, 1.0 - 0.20 * float(get_upgrade_level("bucket_pro")))
+
+
+func is_mop_unlocked() -> bool:
+	return get_upgrade_level("mop_tool") >= 1
+
+
+func get_mop_radius() -> float:
+	var lv := get_upgrade_level("mop_tool")
+	var vals := [0.28, 0.34, 0.44, 0.56]
+	return vals[clampi(lv, 0, vals.size() - 1)]
+
+
+func get_mop_strength() -> float:
+	var lv := get_upgrade_level("mop_tool")
+	return 0.55 + 0.20 * float(maxi(0, lv - 1))
+
+
+func get_vision_time_mult() -> float:
+	var lv := get_upgrade_level("vision_efficiency")
+	var vals := [3.0, 2.2, 1.6]
+	return vals[clampi(lv, 0, vals.size() - 1)]
+
+
 func save_data() -> void:
 	var cfg := ConfigFile.new()
 	cfg.set_value("progress", "money", money)
 	cfg.set_value("progress", "jobs_completed", jobs_completed)
 	cfg.set_value("progress", "best_scores", best_scores)
+	cfg.set_value("upgrades", "levels", upgrade_levels)
 	cfg.set_value("options", "volume", volume)
 	cfg.set_value("options", "look_sensitivity", look_sensitivity)
 	cfg.set_value("options", "move_speed", move_speed)
@@ -378,6 +525,8 @@ func load_data() -> void:
 	jobs_completed = int(cfg.get_value("progress", "jobs_completed", 0))
 	var bs = cfg.get_value("progress", "best_scores", {})
 	best_scores = bs if bs is Dictionary else {}
+	var ul = cfg.get_value("upgrades", "levels", {})
+	upgrade_levels = ul if ul is Dictionary else {}
 	volume = float(cfg.get_value("options", "volume", 0.85))
 	look_sensitivity = float(cfg.get_value("options", "look_sensitivity", 1.0))
 	move_speed = float(cfg.get_value("options", "move_speed", 4.2))

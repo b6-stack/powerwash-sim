@@ -51,6 +51,13 @@ var _cleaned_count: int = 0
 var _total_pixels: int = 0
 var _flash_timer: float = 0.0
 var _world_span: float = 2.0 ## Approximate meters per full UV tile for consistent world-space spray size.
+var _vision_mode: int = 0
+
+
+func set_vision_mode(mode: int) -> void:
+	_vision_mode = mode
+	if _shader_mat:
+		_shader_mat.set_shader_parameter("vision_mode", float(mode))
 
 
 func _ready() -> void:
@@ -136,6 +143,7 @@ func _setup_mask_and_material() -> void:
 	_shader_mat.set_shader_parameter("grime_accent", grime_accent)
 	_shader_mat.set_shader_parameter("uv_scale", uv_scale)
 	_shader_mat.set_shader_parameter("surface_style", surface_style)
+	_shader_mat.set_shader_parameter("vision_mode", float(_vision_mode))
 	if not is_glass and STYLE_TEX_MAP.has(surface_style):
 		var paths: Array = STYLE_TEX_MAP[surface_style]
 		var a_tex: Texture2D = _get_cached_tex(paths[0])
@@ -209,7 +217,7 @@ func apply_spray(world_pos: Vector3, world_normal: Vector3, radius_uv: float, st
 	_paint_ellipse(uv, radius_uv, radius_uv, strength)
 
 
-func apply_bucket_slosh(world_pos: Vector3, world_normal: Vector3, radius_uv: float) -> void:
+func apply_bucket_slosh(world_pos: Vector3, world_normal: Vector3, radius_uv: float, sludge_mult: float = 1.0) -> void:
 	## Sloshes water onto the surface: partially rinses the upper impact area,
 	## while carrying dirt downward along gravity and thickening it as heavy sludge below!
 	if is_completed or _mdt == null:
@@ -222,7 +230,22 @@ func apply_bucket_slosh(world_pos: Vector3, world_normal: Vector3, radius_uv: fl
 	if uv.x < 0.0:
 		return
 	var down_uv: Vector2 = res["down_uv"]
-	_paint_slosh(uv, down_uv, radius_uv)
+	_paint_slosh(uv, down_uv, radius_uv, sludge_mult)
+
+
+func apply_mop_world(world_pos: Vector3, world_normal: Vector3, world_radius: float, strength: float) -> void:
+	## Microfiber mop scrub: wipes heavy sludge & grime directly with zero water-slosh mess!
+	if is_completed or _mdt == null:
+		return
+	var local_pos := to_local(world_pos)
+	var local_norm := (global_transform.basis.inverse() * world_normal).normalized()
+	var m := _world_point_to_uv_and_metrics(local_pos, local_norm)
+	var uv: Vector2 = m["uv"]
+	if uv.x < 0.0:
+		return
+	var ru := clampf(world_radius / maxf(0.05, float(m["m_per_u"])), 0.001, 0.16)
+	var rv := clampf(world_radius / maxf(0.05, float(m["m_per_v"])), 0.001, 0.16)
+	_paint_ellipse(uv, ru, rv, strength, true)
 
 
 func apply_soap_foam_world(world_pos: Vector3, world_normal: Vector3, world_radius: float) -> void:
@@ -390,7 +413,7 @@ static func _barycentric(p: Vector3, a: Vector3, b: Vector3, c: Vector3) -> Vect
 	return Vector3(u, v, w)
 
 
-func _paint_ellipse(uv: Vector2, rx_uv: float, ry_uv: float, strength: float) -> void:
+func _paint_ellipse(uv: Vector2, rx_uv: float, ry_uv: float, strength: float, is_mop: bool = false) -> void:
 	var cx := int(floorf(uv.x * float(mask_resolution)))
 	var cy := int(floorf(uv.y * float(mask_resolution)))
 	var rx_px := maxf(0.85, rx_uv * float(mask_resolution))
@@ -402,6 +425,13 @@ func _paint_ellipse(uv: Vector2, rx_uv: float, ry_uv: float, strength: float) ->
 	var max_x := mini(mask_resolution - 1, cx + ix)
 	var min_y := maxi(0, cy - iy)
 	var max_y := mini(mask_resolution - 1, cy + iy)
+
+	var soap_boost_mult := 1.15
+	var soap_fade_mult := 0.65
+	if has_node("/root/GameState"):
+		var gs = get_node("/root/GameState")
+		soap_boost_mult = gs.get_soap_boost_mult()
+		soap_fade_mult = gs.get_soap_fade_rate()
 
 	var changed := false
 	for y in range(min_y, max_y + 1):
@@ -420,15 +450,17 @@ func _paint_ellipse(uv: Vector2, rx_uv: float, ry_uv: float, strength: float) ->
 			if cur >= 0.99 and sludge <= 0.01 and foam <= 0.01:
 				continue
 
-			var foam_boost := 1.0 + foam * 1.15
+			var foam_boost := 1.0 + foam * (soap_boost_mult * (1.35 if is_mop else 1.0))
 			var eff_strength := strength * foam_boost
 			var new_sludge := sludge
 			var new_clean := cur
-			var new_foam := maxf(0.0, foam - falloff * 0.65)
+			var new_foam := maxf(0.0, foam - falloff * (0.42 if is_mop else soap_fade_mult))
 
 			if sludge > 0.02:
-				new_sludge = maxf(0.0, sludge - falloff * eff_strength * 1.85)
-				new_clean = clampf(cur + falloff * eff_strength * 0.68, 0.0, 1.0)
+				var sludge_rate := 2.45 if is_mop else 1.85
+				var clean_sludge_rate := 0.95 if is_mop else 0.68
+				new_sludge = maxf(0.0, sludge - falloff * eff_strength * sludge_rate)
+				new_clean = clampf(cur + falloff * eff_strength * clean_sludge_rate, 0.0, 1.0)
 			else:
 				new_clean = clampf(cur + falloff * eff_strength, 0.0, 1.0)
 
@@ -442,7 +474,7 @@ func _paint_ellipse(uv: Vector2, rx_uv: float, ry_uv: float, strength: float) ->
 		_dirty_tex = true
 
 
-func _paint_slosh(uv: Vector2, down_uv: Vector2, radius_uv: float) -> void:
+func _paint_slosh(uv: Vector2, down_uv: Vector2, radius_uv: float, sludge_mult: float = 1.0) -> void:
 	var side_uv := Vector2(-down_uv.y, down_uv.x)
 	var cx := int(uv.x * float(mask_resolution))
 	var cy := int(uv.y * float(mask_resolution))
@@ -493,8 +525,8 @@ func _paint_slosh(uv: Vector2, down_uv: Vector2, radius_uv: float) -> void:
 				var pool_w := (1.0 - across / width_allow) * sin(clampf(band_t, 0.0, 1.0) * PI) * drip
 				if pool_w <= 0.02:
 					continue
-				var new_clean := clampf(cur - pool_w * 0.68, 0.0, 1.0)
-				var new_sludge := clampf(sludge + pool_w * 0.88, 0.0, 1.0)
+				var new_clean := clampf(cur - pool_w * 0.68 * sludge_mult, 0.0, 1.0)
+				var new_sludge := clampf(sludge + pool_w * 0.88 * sludge_mult, 0.0, 1.0)
 				if cur >= 0.85 and new_clean < 0.85:
 					_cleaned_count = maxi(0, _cleaned_count - 1)
 				_mask_image.set_pixel(x, y, Color(new_clean, new_sludge, maxf(0.0, foam - 0.25), 1.0))

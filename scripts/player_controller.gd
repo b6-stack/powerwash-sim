@@ -11,9 +11,9 @@ signal fan_orientation_changed(is_vertical: bool)
 signal tool_changed(tool_name: String, tool_idx: int)
 signal target_changed(surface_name: String, ratio: float, in_range: bool)
 
-enum ToolType { WASHER = 0, BUCKET = 1, FOAM = 2 }
+enum ToolType { WASHER = 0, BUCKET = 1, FOAM = 2, MOP = 3 }
 
-const TOOL_NAMES := ["Pressure Washer", "Water Bucket", "Soap Foam"]
+const TOOL_NAMES := ["Pressure Washer", "Water Bucket", "Soap Foam", "Scrub Mop"]
 
 const NOZZLES := [
 	{"name": "0° Pinpoint", "world_radius": 0.075, "strength": 0.98, "spread_deg": 0.4, "rays": 1, "range": 10.5, "falloff_exp": 0.7, "min_falloff": 0.42, "tightness": 0.96, "pitch_hz": 1.45, "color": Color(0.95, 0.28, 0.24)},
@@ -59,6 +59,10 @@ var _bucket_particles: CPUParticles3D
 # Foam bottle attachment
 var _foam_bottle: MeshInstance3D
 var _foam_particles: CPUParticles3D
+
+# Scrub Mop attachment (Tool 4, unlocked in Store)
+var _mop_node: Node3D
+var _mop_scrub_t: float = 0.0
 
 # Dynamic spray VFX nodes
 var _jet_mesh_inst: MeshInstance3D
@@ -332,6 +336,49 @@ func _setup_extra_tools() -> void:
 		_foam_particles.scale_amount_max = 1.65
 		nozzle_tip.add_child(_foam_particles)
 
+	# 3. Held 3D Microfiber Scrub Mop (Tool 4 — unlocked in Store)
+	_mop_node = Node3D.new()
+	_mop_node.name = "ScrubMop"
+	_mop_node.position = Vector3(0.28, -0.26, -0.58)
+	_mop_node.visible = false
+	camera.add_child(_mop_node)
+
+	var handle_mesh := CylinderMesh.new()
+	handle_mesh.top_radius = 0.016
+	handle_mesh.bottom_radius = 0.018
+	handle_mesh.height = 0.95
+	var handle_mat := StandardMaterial3D.new()
+	handle_mat.albedo_color = Color(0.76, 0.56, 0.34)
+	handle_mat.roughness = 0.65
+	var h_inst := MeshInstance3D.new()
+	h_inst.mesh = handle_mesh
+	h_inst.material_override = handle_mat
+	h_inst.rotation_degrees = Vector3(72, 0, 0)
+	h_inst.position = Vector3(0, 0.08, -0.18)
+	_mop_node.add_child(h_inst)
+
+	var head_mesh := BoxMesh.new()
+	head_mesh.size = Vector3(0.42, 0.075, 0.16)
+	var head_mat := StandardMaterial3D.new()
+	head_mat.albedo_color = Color(0.20, 0.66, 0.90)
+	head_mat.roughness = 0.92
+	var m_inst := MeshInstance3D.new()
+	m_inst.mesh = head_mesh
+	m_inst.material_override = head_mat
+	m_inst.position = Vector3(0, -0.06, -0.62)
+	_mop_node.add_child(m_inst)
+
+	var cuff_mesh := BoxMesh.new()
+	cuff_mesh.size = Vector3(0.14, 0.06, 0.09)
+	var cuff_mat := StandardMaterial3D.new()
+	cuff_mat.albedo_color = Color(0.16, 0.24, 0.34)
+	cuff_mat.roughness = 0.42
+	var c_inst := MeshInstance3D.new()
+	c_inst.mesh = cuff_mesh
+	c_inst.material_override = cuff_mat
+	c_inst.position = Vector3(0, -0.01, -0.60)
+	_mop_node.add_child(c_inst)
+
 
 func _setup_audio() -> void:
 	var gen := AudioStreamGenerator.new()
@@ -372,20 +419,27 @@ func set_aim_input(vec: Vector2) -> void:
 
 
 func select_tool(idx: int) -> void:
+	if idx == ToolType.MOP and has_node("/root/GameState") and not get_node("/root/GameState").is_mop_unlocked():
+		return
 	_tool_idx = clampi(idx, 0, TOOL_NAMES.size() - 1)
 	_is_spraying = false
 	_apply_tool_visuals()
 
 
 func cycle_tool() -> void:
-	select_tool((_tool_idx + 1) % TOOL_NAMES.size())
+	var max_t := TOOL_NAMES.size()
+	if has_node("/root/GameState") and not get_node("/root/GameState").is_mop_unlocked():
+		max_t = 3
+	select_tool((_tool_idx + 1) % max_t)
 
 
 func _apply_tool_visuals() -> void:
 	if wand_pivot:
-		wand_pivot.visible = (_tool_idx != ToolType.BUCKET)
+		wand_pivot.visible = (_tool_idx == ToolType.WASHER or _tool_idx == ToolType.FOAM)
 	if _bucket_node:
 		_bucket_node.visible = (_tool_idx == ToolType.BUCKET)
+	if _mop_node:
+		_mop_node.visible = (_tool_idx == ToolType.MOP)
 	if _foam_bottle:
 		_foam_bottle.visible = (_tool_idx == ToolType.FOAM)
 	if _jet_mesh_inst and _tool_idx != ToolType.WASHER:
@@ -414,6 +468,8 @@ func set_spraying(active: bool) -> void:
 			_perform_spray_casts()
 		elif _tool_idx == ToolType.FOAM:
 			_perform_foam_casts()
+		elif _tool_idx == ToolType.MOP:
+			_perform_mop_casts()
 	else:
 		if _jet_mesh_inst:
 			_jet_mesh_inst.visible = false
@@ -428,7 +484,15 @@ func set_spraying(active: bool) -> void:
 func _throw_bucket_slosh() -> void:
 	if _bucket_cooldown > 0.0 or camera == null or get_world_3d() == null:
 		return
-	_bucket_cooldown = 0.72
+	var b_cd := 0.72
+	var b_rad := 0.105
+	var b_sludge := 1.0
+	if has_node("/root/GameState"):
+		var gs = get_node("/root/GameState")
+		b_cd = gs.get_bucket_cooldown()
+		b_rad = gs.get_bucket_radius_uv()
+		b_sludge = gs.get_bucket_sludge_mult()
+	_bucket_cooldown = b_cd
 	_bucket_swing_t = 1.0
 	_slosh_timer = 0.42
 	if _bucket_particles:
@@ -458,7 +522,7 @@ func _throw_bucket_slosh() -> void:
 		if col is Node:
 			var parent := (col as Node).get_parent()
 			if parent is CleanableSurface:
-				(parent as CleanableSurface).apply_bucket_slosh(hit["position"], hit["normal"], 0.105)
+				(parent as CleanableSurface).apply_bucket_slosh(hit["position"], hit["normal"], b_rad, b_sludge)
 
 
 func cycle_nozzle(step: int = 1) -> void:
@@ -585,6 +649,8 @@ func _unhandled_input(event: InputEvent) -> void:
 				select_tool(ToolType.BUCKET)
 			elif ke.keycode == KEY_3:
 				select_tool(ToolType.FOAM)
+			elif ke.keycode == KEY_4:
+				select_tool(ToolType.MOP)
 			elif ke.keycode == KEY_TAB:
 				cycle_tool()
 
@@ -608,9 +674,21 @@ func _process(delta: float) -> void:
 		_bucket_node.rotation.x = -swing_arc * 1.15
 		_bucket_node.position = Vector3(0.32, -0.34 + swing_arc * 0.14, -0.58 - swing_arc * 0.16)
 	if _bucket_water:
-		var fill := clampf(1.0 - _bucket_cooldown / 0.72, 0.15, 1.0)
+		var max_cd := 0.72
+		if has_node("/root/GameState"):
+			max_cd = maxf(0.1, get_node("/root/GameState").get_bucket_cooldown())
+		var fill := clampf(1.0 - _bucket_cooldown / max_cd, 0.15, 1.0)
 		_bucket_water.position.y = lerpf(-0.08, 0.085, fill)
 		_bucket_water.visible = fill > 0.2
+	if _mop_node and _mop_node.visible:
+		if _is_spraying and _tool_idx == ToolType.MOP:
+			_mop_scrub_t += delta * 11.0
+			_mop_node.position = Vector3(0.24 + sin(_mop_scrub_t) * 0.18, -0.24 + absf(cos(_mop_scrub_t)) * 0.04, -0.62 - cos(_mop_scrub_t) * 0.08)
+			_mop_node.rotation.y = sin(_mop_scrub_t) * 0.22
+		else:
+			_mop_scrub_t = 0.0
+			_mop_node.position = _mop_node.position.lerp(Vector3(0.28, -0.26, -0.58), minf(1.0, delta * 10.0))
+			_mop_node.rotation.y = lerpf(_mop_node.rotation.y, 0.0, minf(1.0, delta * 10.0))
 	_update_audio(delta)
 
 
@@ -695,6 +773,8 @@ func _physics_process(delta: float) -> void:
 				_perform_spray_casts()
 			elif _tool_idx == ToolType.FOAM:
 				_perform_foam_casts()
+			elif _tool_idx == ToolType.MOP:
+				_perform_mop_casts()
 
 
 func _update_aim_and_fx(delta: float) -> void:
@@ -703,7 +783,10 @@ func _update_aim_and_fx(delta: float) -> void:
 
 	var space := get_world_3d().direct_space_state
 	var n: Dictionary = NOZZLES[_nozzle_idx]
-	var max_range := float(n["range"]) if _tool_idx == ToolType.WASHER else (6.2 if _tool_idx == ToolType.BUCKET else 7.2)
+	var range_bonus := 0.0
+	if has_node("/root/GameState"):
+		range_bonus = get_node("/root/GameState").get_washer_range_bonus()
+	var max_range := (float(n["range"]) + range_bonus) if _tool_idx == ToolType.WASHER else (6.2 if _tool_idx == ToolType.BUCKET else (7.2 if _tool_idx == ToolType.FOAM else 3.6))
 	var spread_rad := deg_to_rad(float(n["spread_deg"]))
 
 	var origin := camera.global_position
@@ -756,8 +839,8 @@ func _update_aim_and_fx(delta: float) -> void:
 	if has_hit and (clean_surf != null or _is_spraying):
 		var hn: Vector3 = hit["normal"]
 		var hit_dist := origin.distance_to(aim_point)
-		var fan_span := maxf(0.10, tan(spread_rad) * hit_dist * 2.15) if _tool_idx == ToolType.WASHER else (0.64 if _tool_idx == ToolType.BUCKET else 0.32)
-		var fan_thick := maxf(0.075, fan_span * 0.24) if _tool_idx == ToolType.WASHER else fan_span * 0.85
+		var fan_span := maxf(0.10, tan(spread_rad) * hit_dist * 2.15) if _tool_idx == ToolType.WASHER else (0.64 if _tool_idx == ToolType.BUCKET else (0.32 if _tool_idx == ToolType.FOAM else 0.48))
+		var fan_thick := maxf(0.075, fan_span * 0.24) if _tool_idx == ToolType.WASHER else (fan_span * 0.42 if _tool_idx == ToolType.MOP else fan_span * 0.85)
 		var right_axis := camera.global_transform.basis.y if (_fan_vertical and _tool_idx == ToolType.WASHER) else camera.global_transform.basis.x
 		var up_axis := hn.cross(right_axis)
 		if up_axis.length_squared() < 0.001:
@@ -778,7 +861,7 @@ func _update_aim_and_fx(delta: float) -> void:
 				_impact_quad.scale = Vector3(fan_span, maxf(0.14, fan_thick), 1.0)
 				_impact_mat.set_shader_parameter("is_preview", 1.0)
 				_impact_mat.set_shader_parameter("opacity", 0.62)
-				var pcol: Color = n["color"] if _tool_idx == ToolType.WASHER else (Color(0.35, 0.72, 1.0) if _tool_idx == ToolType.BUCKET else Color(0.95, 0.98, 1.0))
+				var pcol: Color = n["color"] if _tool_idx == ToolType.WASHER else (Color(0.35, 0.72, 1.0) if _tool_idx == ToolType.BUCKET else (Color(0.95, 0.98, 1.0) if _tool_idx == ToolType.FOAM else Color(0.32, 0.92, 0.82)))
 				_impact_mat.set_shader_parameter("splash_color", pcol)
 
 		if _splash_particles:
@@ -806,6 +889,11 @@ func _perform_spray_casts() -> void:
 	var max_range: float = n["range"]
 	var base_radius: float = n["world_radius"]
 	var base_strength: float = n["strength"]
+	if has_node("/root/GameState"):
+		var gs = get_node("/root/GameState")
+		max_range += gs.get_washer_range_bonus()
+		base_radius *= gs.get_washer_radius_mult()
+		base_strength *= gs.get_washer_strength_mult()
 	var falloff_exp: float = n["falloff_exp"]
 	var min_falloff: float = n["min_falloff"]
 
@@ -844,6 +932,9 @@ func _perform_spray_casts() -> void:
 func _perform_foam_casts() -> void:
 	if camera == null or get_world_3d() == null:
 		return
+	var foam_rad := 0.38
+	if has_node("/root/GameState"):
+		foam_rad = get_node("/root/GameState").get_soap_radius()
 	var space := get_world_3d().direct_space_state
 	var origin := camera.global_position
 	var cam_basis := camera.global_transform.basis
@@ -859,5 +950,30 @@ func _perform_foam_casts() -> void:
 		if col is Node:
 			var parent := (col as Node).get_parent()
 			if parent is CleanableSurface:
-				# Generous uniform 0.38m world-space foam coat on both walls and ground!
-				(parent as CleanableSurface).apply_soap_foam_world(hit["position"], hit["normal"], 0.38)
+				(parent as CleanableSurface).apply_soap_foam_world(hit["position"], hit["normal"], foam_rad)
+
+
+func _perform_mop_casts() -> void:
+	if camera == null or get_world_3d() == null:
+		return
+	var mop_rad := 0.34
+	var mop_str := 0.55
+	if has_node("/root/GameState"):
+		var gs = get_node("/root/GameState")
+		mop_rad = gs.get_mop_radius()
+		mop_str = gs.get_mop_strength()
+	var space := get_world_3d().direct_space_state
+	var origin := camera.global_position
+	var cam_basis := camera.global_transform.basis
+	var dir := (cam_basis * Vector3(0.0, 0.0, -1.0)).normalized()
+	var query := PhysicsRayQueryParameters3D.create(origin, origin + dir * 3.6)
+	query.collision_mask = 1
+	query.exclude = [get_rid()]
+	var hit := space.intersect_ray(query)
+	if hit.is_empty():
+		return
+	var col: Object = hit["collider"]
+	if col is Node:
+		var parent := (col as Node).get_parent()
+		if parent is CleanableSurface:
+			(parent as CleanableSurface).apply_mop_world(hit["position"], hit["normal"], mop_rad, mop_str)

@@ -13,6 +13,7 @@ uniform float dirt_roughness : hint_range(0.0, 1.0) = 0.92;
 uniform float uv_scale = 1.0;
 uniform int surface_style = 0; // 0: Plain, 1: Tile, 2: Brick, 3: Wood, 4: Stone, 5: Metal, 6: Foliage, 7: Siding, 8: Grate, 9: Soil, 10: Shingles, 11: PoolTile
 uniform float flash_amount : hint_range(0.0, 1.0) = 0.0;
+uniform float vision_mode = 0.0; // 0: Normal, 1: Thermal B&W, 2: Wireframe Grime
 
 varying vec3 v_world_pos;
 varying vec3 v_world_normal;
@@ -100,11 +101,6 @@ void fragment() {
 
 	ALBEDO = mix(base_albedo, vec3(1.0), flash_amount * 0.65);
 
-	if (use_detail_tex > 0.5) {
-		NORMAL_MAP = texture(detail_normal, w_uv * uv_scale * 0.55).rgb;
-		NORMAL_MAP_DEPTH = mix(0.28, 0.92, clean_mask);
-	}
-
 	float mat_rough = clean_roughness;
 	if (surface_style == 5) {
 		mat_rough = 0.24;
@@ -121,4 +117,45 @@ void fragment() {
 	float effective_dirt_rough = mix(dirt_roughness, 0.38, clamp(sludge, 0.0, 1.0));
 	ROUGHNESS = mix(effective_dirt_rough, mat_rough, clean_mask);
 	SPECULAR = mix(mix(0.15, 0.62, sludge), (surface_style == 11 ? 0.82 : 0.55), clean_mask);
+
+	if (use_detail_tex > 0.5 && vision_mode < 0.5) {
+		NORMAL_MAP = texture(detail_normal, w_uv * uv_scale * 0.55).rgb;
+		NORMAL_MAP_DEPTH = mix(0.28, 0.92, clean_mask);
+	}
+
+	// Clean-o-Vision overrides: 1.0 = Thermal B&W, 2.0 = Wireframe Grime
+	if (vision_mode > 0.5) {
+		float grime = clamp((1.0 - clean_mask) * (1.0 + sludge * 0.45), 0.0, 1.0);
+		float hot = smoothstep(0.06, 0.88, grime);
+		if (vision_mode < 1.5) {
+			// Thermal B&W: dark grayscale silhouette for clean areas; glowing white/hot grime only
+			float luma = dot(base_albedo, vec3(0.299, 0.587, 0.114));
+			float bg_bw = 0.04 + luma * 0.14;
+			float heat = mix(bg_bw, 0.72 + sludge * 0.28, hot);
+			ALBEDO = vec3(heat * 0.25);
+			EMISSION = vec3(heat * (0.35 + hot * 0.85));
+			ROUGHNESS = 0.95;
+			METALLIC = 0.0;
+			SPECULAR = 0.0;
+		} else {
+			// Wireframe Grime: dark void + crisp white 3D grid lines on clean areas; solid glowing grime
+			vec2 g = abs(fract(w_uv * 2.2 - 0.5) - 0.5);
+			float line_w = max(fwidth(w_uv.x * 2.2), fwidth(w_uv.y * 2.2));
+			line_w = clamp(line_w * 1.15, 0.018, 0.095);
+			float grid = 1.0 - smoothstep(0.0, line_w, min(g.x, g.y));
+			// Also highlight thin tile seam edges along UV mesh borders
+			vec2 ug = min(fract(UV * vec2(3.0, 2.0)), 1.0 - fract(UV * vec2(3.0, 2.0)));
+			float edge = 1.0 - smoothstep(0.0, 0.025, min(ug.x, ug.y));
+			float wire = clamp(max(grid * 0.75, edge * 0.9), 0.0, 1.0);
+			vec3 wire_col = vec3(wire * 0.58);
+			vec3 grime_col = vec3(0.95 + sludge * 0.05);
+			ALBEDO = vec3(0.02);
+			EMISSION = mix(wire_col, grime_col, hot);
+			ROUGHNESS = 1.0;
+			METALLIC = 0.0;
+			SPECULAR = 0.0;
+		}
+	} else {
+		EMISSION = vec3(0.0);
+	}
 }

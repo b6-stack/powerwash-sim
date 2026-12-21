@@ -9,6 +9,7 @@ const ACCENT := Color(0.22, 0.72, 0.96, 1.0)
 var _tabs: TabContainer
 var _tab_buttons: Array[Button] = []
 var _money_label: Label
+var _store_grid: GridContainer
 
 # Procedural controls
 var _theme_opt: OptionButton
@@ -36,7 +37,9 @@ func _ready() -> void:
 	_build_ui()
 	_refresh_stats()
 	if has_node("/root/GameState"):
-		get_node("/root/GameState").money_changed.connect(func(_v): _refresh_stats())
+		var gs = get_node("/root/GameState")
+		gs.money_changed.connect(func(_v): _refresh_stats(); _rebuild_store_cards())
+		gs.upgrades_changed.connect(_rebuild_store_cards)
 
 
 func _build_ui() -> void:
@@ -80,8 +83,11 @@ func _build_ui() -> void:
 	title.add_theme_color_override("font_color", ACCENT)
 	title_box.add_child(title)
 
+	var ver := "v0.9.0"
+	if has_node("/root/GameState"):
+		ver = str(get_node("/root/GameState").APP_VERSION)
 	var sub := Label.new()
-	sub.text = "High-Pressure Cleaning Sim  •  Fixed & Procedural Jobs"
+	sub.text = "High-Pressure Cleaning Sim  •  %s  •  Fixed & Procedural Jobs" % ver
 	sub.add_theme_font_size_override("font_size", 14)
 	sub.add_theme_color_override("font_color", Color(0.76, 0.84, 0.92))
 	title_box.add_child(sub)
@@ -110,7 +116,7 @@ func _build_ui() -> void:
 	nav_row.add_theme_constant_override("separation", 12)
 	add_child(nav_row)
 
-	var tab_names := ["Fixed Jobs", "Procedural Job", "Options"]
+	var tab_names := ["Fixed Jobs", "Procedural Job", "Store", "Options"]
 	for i in range(tab_names.size()):
 		var tb := Button.new()
 		tb.text = tab_names[i]
@@ -128,13 +134,27 @@ func _build_ui() -> void:
 	_tabs.offset_left = 36.0
 	_tabs.offset_right = -36.0
 	_tabs.offset_top = 168.0
-	_tabs.offset_bottom = -24.0
+	_tabs.offset_bottom = -28.0
 	add_child(_tabs)
 
 	_build_fixed_tab()
 	_build_procedural_tab()
+	_build_store_tab()
 	_build_options_tab()
 	_select_tab(0)
+
+	# Version watermark along bottom-right edge
+	var ver_lbl := Label.new()
+	ver_lbl.text = "GrimeBlast %s" % ver
+	ver_lbl.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
+	ver_lbl.offset_left = -220.0
+	ver_lbl.offset_right = -36.0
+	ver_lbl.offset_top = -24.0
+	ver_lbl.offset_bottom = -4.0
+	ver_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	ver_lbl.add_theme_font_size_override("font_size", 12)
+	ver_lbl.add_theme_color_override("font_color", Color(0.56, 0.68, 0.80, 0.82))
+	add_child(ver_lbl)
 
 
 func _select_tab(idx: int) -> void:
@@ -311,11 +331,137 @@ func _build_procedural_tab() -> void:
 	vb.add_child(gen_btn)
 
 	var hint := Label.new()
-	hint.text = "Controls: WASD Move  •  Mouse/Touch Look  •  Left Click/Space Spray  •  1/2/3 Tools (Washer / Bucket / Soap)  •  Q/E/Wheel Nozzle  •  R Fan  •  Esc Pause"
+	hint.text = "Controls: WASD Move  •  Mouse/Touch Look  •  Click/Space Spray  •  1/2/3/4 Tools (Washer / Bucket / Soap / Mop)  •  V Clean-o-Vision  •  B Swap Mode  •  Q/E Nozzle  •  R Fan  •  Esc Pause"
 	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	hint.add_theme_font_size_override("font_size", 13)
 	hint.add_theme_color_override("font_color", Color(0.62, 0.74, 0.86))
 	vb.add_child(hint)
+
+
+func _build_store_tab() -> void:
+	var scroll := ScrollContainer.new()
+	scroll.name = "Store"
+	_tabs.add_child(scroll)
+
+	var margin := MarginContainer.new()
+	margin.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	margin.add_theme_constant_override("margin_left", 20)
+	margin.add_theme_constant_override("margin_right", 20)
+	margin.add_theme_constant_override("margin_top", 20)
+	margin.add_theme_constant_override("margin_bottom", 20)
+	scroll.add_child(margin)
+
+	var wrap := VBoxContainer.new()
+	wrap.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	wrap.add_theme_constant_override("separation", 16)
+	margin.add_child(wrap)
+
+	var intro := Label.new()
+	intro.text = "Spend job earnings on nozzle upgrades, stronger soap agents, faster buckets, the unlockable Scrub Mop (Tool 4), and Eco Thermal Lens for Clean-o-Vision."
+	intro.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	intro.add_theme_font_size_override("font_size", 15)
+	intro.add_theme_color_override("font_color", Color(0.80, 0.88, 0.95))
+	wrap.add_child(intro)
+
+	_store_grid = GridContainer.new()
+	_store_grid.columns = 2
+	_store_grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_store_grid.add_theme_constant_override("h_separation", 20)
+	_store_grid.add_theme_constant_override("v_separation", 18)
+	wrap.add_child(_store_grid)
+	_rebuild_store_cards()
+
+
+func _rebuild_store_cards() -> void:
+	if _store_grid == null or not has_node("/root/GameState"):
+		return
+	for c in _store_grid.get_children():
+		c.queue_free()
+
+	var gs = get_node("/root/GameState")
+	for item in gs.STORE_ITEMS:
+		var item_id: String = item["id"]
+		var lv: int = gs.get_upgrade_level(item_id)
+		var max_lv: int = int(item["max_level"])
+		var cost: int = gs.get_upgrade_cost(item_id)
+		var tiers: Array = item["tiers"]
+
+		var card := PanelContainer.new()
+		card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		var sb := StyleBoxFlat.new()
+		sb.bg_color = CARD_COLOR
+		sb.border_color = Color(0.32, 0.82, 0.56, 0.9) if lv >= max_lv else Color(0.24, 0.36, 0.50, 0.85)
+		sb.set_border_width_all(2)
+		sb.set_corner_radius_all(12)
+		sb.content_margin_left = 18
+		sb.content_margin_right = 18
+		sb.content_margin_top = 14
+		sb.content_margin_bottom = 14
+		card.add_theme_stylebox_override("panel", sb)
+
+		var vb := VBoxContainer.new()
+		vb.add_theme_constant_override("separation", 8)
+		card.add_child(vb)
+
+		var top_row := HBoxContainer.new()
+		top_row.add_theme_constant_override("separation", 10)
+		vb.add_child(top_row)
+
+		var badge := Label.new()
+		badge.text = "[%s]" % str(item["badge"])
+		badge.add_theme_font_size_override("font_size", 13)
+		badge.add_theme_color_override("font_color", ACCENT)
+		top_row.add_child(badge)
+
+		var t_lbl := Label.new()
+		t_lbl.text = str(item["title"])
+		t_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		t_lbl.add_theme_font_size_override("font_size", 20)
+		t_lbl.add_theme_color_override("font_color", Color(0.95, 0.98, 1.0))
+		top_row.add_child(t_lbl)
+
+		var pips := "■".repeat(lv) + "□".repeat(max_lv - lv)
+		var lv_lbl := Label.new()
+		lv_lbl.text = "%s  Lv %d/%d" % [pips, lv, max_lv]
+		lv_lbl.add_theme_font_size_override("font_size", 14)
+		lv_lbl.add_theme_color_override("font_color", Color(0.46, 0.92, 0.56) if lv >= max_lv else Color(0.98, 0.82, 0.36))
+		top_row.add_child(lv_lbl)
+
+		var desc := Label.new()
+		desc.text = str(item["desc"])
+		desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		desc.add_theme_font_size_override("font_size", 13)
+		desc.add_theme_color_override("font_color", Color(0.76, 0.83, 0.90))
+		vb.add_child(desc)
+
+		var cur_txt := str(tiers[mini(lv, tiers.size() - 1)])
+		var tier_info := Label.new()
+		if cost < 0:
+			tier_info.text = "Current: %s  (MAXED)" % cur_txt
+		else:
+			var next_txt := str(tiers[mini(lv + 1, tiers.size() - 1)])
+			tier_info.text = "Current: %s   →   Next: %s" % [cur_txt, next_txt]
+		tier_info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		tier_info.add_theme_font_size_override("font_size", 13)
+		tier_info.add_theme_color_override("font_color", Color(0.64, 0.82, 0.98))
+		vb.add_child(tier_info)
+
+		var buy_btn := Button.new()
+		buy_btn.custom_minimum_size = Vector2(0, 44)
+		buy_btn.add_theme_font_size_override("font_size", 17)
+		if cost < 0:
+			buy_btn.text = "MAXED OUT"
+			buy_btn.disabled = true
+		elif gs.money < cost:
+			buy_btn.text = "Need $%d  (Buy $%d)" % [cost - gs.money, cost]
+			buy_btn.disabled = true
+		else:
+			buy_btn.text = "Upgrade  —  $%d" % cost
+			var buy_id := item_id
+			buy_btn.pressed.connect(func(): gs.buy_upgrade(buy_id))
+		vb.add_child(buy_btn)
+
+		_store_grid.add_child(card)
 
 
 func _build_options_tab() -> void:

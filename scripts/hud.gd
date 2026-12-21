@@ -34,6 +34,15 @@ var _target_label: Label
 var _fan_button: Button
 var _timer_label: Label
 var _menu_button: Button
+var _vision_button: Button
+var _vision_swap_button: Button
+var _vision_mode: int = 0 # 0: Off, 1: Thermal B&W, 2: Wireframe
+var _world_env: WorldEnvironment
+var _env_saved: bool = false
+var _orig_adj_enabled: bool = false
+var _orig_adj_sat: float = 1.0
+var _orig_adj_bright: float = 1.0
+var _orig_adj_contrast: float = 1.0
 var _tool_buttons: Array[Button] = []
 var _pause_menu: PauseMenu
 
@@ -83,6 +92,7 @@ func refresh_surfaces() -> void:
 			_surfaces.append(surf)
 			surf.progress_changed.connect(_on_surface_progress)
 			surf.completed.connect(_on_surface_completed)
+			surf.set_vision_mode(_vision_mode)
 	_update_total_progress()
 
 
@@ -159,24 +169,59 @@ func _setup_extra_hud() -> void:
 	)
 	top_safe.add_child(_menu_button)
 
-	# Tool selector bar centered along bottom edge (Washer / Bucket / Soap)
+	# Clean-o-Vision toggle button next to Menu (Off -> Thermal B&W -> Wireframe -> Off)
+	_vision_button = Button.new()
+	_vision_button.name = "VisionButton"
+	_vision_button.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	_vision_button.offset_left = -316.0
+	_vision_button.offset_right = -132.0
+	_vision_button.offset_top = 2.0
+	_vision_button.offset_bottom = 44.0
+	_vision_button.focus_mode = Control.FOCUS_NONE
+	_vision_button.text = "Vision: Off (V)"
+	_vision_button.add_theme_font_size_override("font_size", 14)
+	_vision_button.pressed.connect(cycle_vision_mode)
+	top_safe.add_child(_vision_button)
+
+	# Quick swap button between Thermal B&W and Wireframe (shown when Clean-o-Vision is active)
+	_vision_swap_button = Button.new()
+	_vision_swap_button.name = "VisionSwapButton"
+	_vision_swap_button.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	_vision_swap_button.offset_left = -316.0
+	_vision_swap_button.offset_right = -132.0
+	_vision_swap_button.offset_top = 48.0
+	_vision_swap_button.offset_bottom = 84.0
+	_vision_swap_button.focus_mode = Control.FOCUS_NONE
+	_vision_swap_button.text = "Swap: Wireframe (B)"
+	_vision_swap_button.add_theme_font_size_override("font_size", 13)
+	_vision_swap_button.visible = false
+	_vision_swap_button.pressed.connect(swap_vision_style)
+	top_safe.add_child(_vision_swap_button)
+
+	# Tool selector bar centered along bottom edge (Washer / Bucket / Soap / Mop)
 	var tool_bar := HBoxContainer.new()
 	tool_bar.name = "ToolBar"
 	tool_bar.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
-	tool_bar.offset_left = -220.0
-	tool_bar.offset_right = 220.0
+	tool_bar.offset_left = -280.0
+	tool_bar.offset_right = 280.0
 	tool_bar.offset_top = -50.0
 	tool_bar.offset_bottom = -6.0
 	tool_bar.add_theme_constant_override("separation", 8)
 	bottom_safe.add_child(tool_bar)
 
-	var tool_labels := ["1: Washer", "2: Bucket", "3: Soap"]
+	var mop_unlocked := false
+	if has_node("/root/GameState"):
+		mop_unlocked = get_node("/root/GameState").is_mop_unlocked()
+	var tool_labels := ["1: Washer", "2: Bucket", "3: Soap", "4: Mop" if mop_unlocked else "4: Mop (Shop)"]
 	for i in range(tool_labels.size()):
 		var tb := Button.new()
 		tb.text = tool_labels[i]
 		tb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		tb.focus_mode = Control.FOCUS_NONE
-		tb.add_theme_font_size_override("font_size", 15)
+		tb.add_theme_font_size_override("font_size", 14)
+		if i == 3 and not mop_unlocked:
+			tb.disabled = true
+			tb.tooltip_text = "Unlock Microfiber Scrub Mop in the Start Menu Store!"
 		var idx := i
 		tb.pressed.connect(func(): if _player: _player.select_tool(idx))
 		tool_bar.add_child(tb)
@@ -234,7 +279,12 @@ func _process(delta: float) -> void:
 	if _job_finished or get_tree().paused:
 		return
 
-	_elapsed_sec += delta
+	var time_mult := 1.0
+	if _vision_mode > 0:
+		time_mult = 3.0
+		if has_node("/root/GameState"):
+			time_mult = get_node("/root/GameState").get_vision_time_mult()
+	_elapsed_sec += delta * time_mult
 	_update_timer_display()
 
 	if has_node("/root/GameState"):
@@ -243,27 +293,91 @@ func _process(delta: float) -> void:
 			_finish_job("TIME'S UP!")
 
 
+func cycle_vision_mode() -> void:
+	set_vision_mode((_vision_mode + 1) % 3)
+
+
+func swap_vision_style() -> void:
+	if _vision_mode == 1:
+		set_vision_mode(2)
+	elif _vision_mode == 2:
+		set_vision_mode(1)
+	else:
+		set_vision_mode(1)
+
+
+func set_vision_mode(mode: int) -> void:
+	_vision_mode = clampi(mode, 0, 2)
+	for s in _surfaces:
+		if is_instance_valid(s):
+			s.set_vision_mode(_vision_mode)
+
+	# Also desaturate & dim non-cleanable scene geometry (water, sky, backdrop) via WorldEnvironment
+	if _world_env == null and get_tree().current_scene != null:
+		_world_env = get_tree().current_scene.find_child("WorldEnvironment", true, false) as WorldEnvironment
+	if _world_env != null and _world_env.environment != null:
+		var env := _world_env.environment
+		if not _env_saved:
+			_env_saved = true
+			_orig_adj_enabled = env.adjustment_enabled
+			_orig_adj_sat = env.adjustment_saturation
+			_orig_adj_bright = env.adjustment_brightness
+			_orig_adj_contrast = env.adjustment_contrast
+		if _vision_mode > 0:
+			env.adjustment_enabled = true
+			env.adjustment_saturation = 0.0
+			env.adjustment_brightness = 0.48 if _vision_mode == 1 else 0.28
+			env.adjustment_contrast = 1.25
+		else:
+			env.adjustment_enabled = _orig_adj_enabled
+			env.adjustment_saturation = _orig_adj_sat
+			env.adjustment_brightness = _orig_adj_bright
+			env.adjustment_contrast = _orig_adj_contrast
+
+	if _vision_button:
+		if _vision_mode == 0:
+			_vision_button.text = "Vision: Off (V)"
+			_vision_button.modulate = Color(1.0, 1.0, 1.0)
+		elif _vision_mode == 1:
+			_vision_button.text = "Vision: Thermal B&W"
+			_vision_button.modulate = Color(1.0, 0.80, 0.35)
+		else:
+			_vision_button.text = "Vision: Wireframe"
+			_vision_button.modulate = Color(0.55, 0.92, 1.0)
+	if _vision_swap_button:
+		_vision_swap_button.visible = (_vision_mode > 0)
+		_vision_swap_button.text = "⇄ Wireframe (B)" if _vision_mode == 1 else "⇄ Thermal B&W (B)"
+	_update_timer_display()
+
+
 func _update_timer_display() -> void:
 	if _timer_label == null:
 		return
 	var limit := 0.0
 	var pay := 250
+	var v_mult := 3.0
 	if has_node("/root/GameState"):
 		var gs = get_node("/root/GameState")
 		limit = float(gs.time_limit)
 		pay = int(round(float(gs.base_pay) * _get_clean_ratio()))
+		v_mult = gs.get_vision_time_mult()
+	var badge := ("  [%.1fx]" % v_mult) if _vision_mode > 0 else ""
 	if limit > 0.0:
 		var rem := maxf(0.0, limit - _elapsed_sec)
-		_timer_label.text = "%d:%02d  •  $%d" % [int(rem) / 60, int(rem) % 60, pay]
-		_timer_label.add_theme_color_override("font_color", Color(1.0, 0.72, 0.25) if rem <= 30.0 else Color(0.95, 0.98, 1.0))
+		_timer_label.text = "%d:%02d  •  $%d%s" % [int(rem) / 60, int(rem) % 60, pay, badge]
+		if _vision_mode > 0:
+			_timer_label.add_theme_color_override("font_color", Color(1.0, 0.62, 0.20))
+		else:
+			_timer_label.add_theme_color_override("font_color", Color(1.0, 0.72, 0.25) if rem <= 30.0 else Color(0.95, 0.98, 1.0))
 	else:
-		_timer_label.text = "%d:%02d  •  $%d" % [int(_elapsed_sec) / 60, int(_elapsed_sec) % 60, pay]
-		_timer_label.add_theme_color_override("font_color", Color(0.95, 0.98, 1.0))
+		_timer_label.text = "%d:%02d  •  $%d%s" % [int(_elapsed_sec) / 60, int(_elapsed_sec) % 60, pay, badge]
+		_timer_label.add_theme_color_override("font_color", Color(1.0, 0.62, 0.20) if _vision_mode > 0 else Color(0.95, 0.98, 1.0))
 
 
 func _finish_job(title_txt: String) -> void:
 	if _job_finished:
 		return
+	set_vision_mode(0)
 	_job_finished = true
 	var ratio := _get_clean_ratio()
 	var reward := {"base_pay": 0, "completion_bonus": 0, "time_bonus": 0, "total_cash": 0, "score": 0, "stars": 0}
@@ -278,6 +392,16 @@ func _finish_job(title_txt: String) -> void:
 func _input(event: InputEvent) -> void:
 	if get_tree().paused:
 		return
+	if event is InputEventKey and event.pressed and not event.echo:
+		var ke := event as InputEventKey
+		if ke.keycode == KEY_V:
+			cycle_vision_mode()
+			get_viewport().set_input_as_handled()
+			return
+		elif ke.keycode == KEY_B and _vision_mode > 0:
+			swap_vision_style()
+			get_viewport().set_input_as_handled()
+			return
 	if event is InputEventScreenTouch:
 		var st := event as InputEventScreenTouch
 		if st.pressed:
@@ -343,6 +467,10 @@ func _is_ui_button_at(pos: Vector2) -> bool:
 		return true
 	if _menu_button and _menu_button.visible and _menu_button.get_global_rect().has_point(pos):
 		return true
+	if _vision_button and _vision_button.visible and _vision_button.get_global_rect().has_point(pos):
+		return true
+	if _vision_swap_button and _vision_swap_button.visible and _vision_swap_button.get_global_rect().has_point(pos):
+		return true
 	for tb in _tool_buttons:
 		if tb.visible and tb.get_global_rect().has_point(pos):
 			return true
@@ -389,7 +517,7 @@ func _on_tool_changed(_name: String, idx: int) -> void:
 	nozzle_button.visible = is_washer
 	if _fan_button:
 		_fan_button.visible = is_washer
-	spray_button.text = "HOLD TO SPRAY" if is_washer else ("SLOSH BUCKET" if idx == 1 else "HOLD FOR FOAM")
+	spray_button.text = "HOLD TO SPRAY" if is_washer else ("SLOSH BUCKET" if idx == 1 else ("HOLD FOR FOAM" if idx == 2 else "HOLD TO SCRUB"))
 	_update_tool_buttons()
 
 

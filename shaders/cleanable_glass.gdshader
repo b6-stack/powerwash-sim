@@ -10,6 +10,7 @@ uniform float dirt_roughness : hint_range(0.0, 1.0) = 0.86;
 uniform float uv_scale = 1.0;
 uniform int surface_style = 0;
 uniform float flash_amount : hint_range(0.0, 1.0) = 0.0;
+uniform float vision_mode = 0.0; // 0: Normal, 1: Thermal B&W, 2: Wireframe Grime
 
 varying vec3 v_world_pos;
 varying vec3 v_world_normal;
@@ -77,4 +78,28 @@ void fragment() {
 	ROUGHNESS = mix(mix(dirt_roughness, 0.36, sludge), clean_roughness, clean_mask);
 	SPECULAR = mix(0.25, 0.92, clean_mask);
 	METALLIC = 0.0;
+
+	if (vision_mode > 0.5) {
+		float grime = clamp((1.0 - clean_mask) * (1.0 + sludge * 0.45), 0.0, 1.0);
+		float hot = smoothstep(0.06, 0.88, grime);
+		if (vision_mode < 1.5) {
+			ALBEDO = vec3(0.05);
+			EMISSION = vec3(mix(0.0, 0.92 + sludge * 0.08, hot));
+			ALPHA = clamp(mix(0.06, 0.92, hot), 0.05, 0.96);
+		} else {
+			vec2 border = min(UV, 1.0 - UV);
+			float frame = 1.0 - smoothstep(0.0, 0.025, min(border.x, border.y));
+			vec2 g = abs(fract(w_uv * 2.2 - 0.5) - 0.5);
+			float line_w = clamp(max(fwidth(w_uv.x * 2.2), fwidth(w_uv.y * 2.2)) * 1.15, 0.018, 0.095);
+			float grid = 1.0 - smoothstep(0.0, line_w, min(g.x, g.y));
+			float wire = max(frame * 0.95, grid * 0.55);
+			ALBEDO = vec3(0.02);
+			EMISSION = mix(vec3(wire * 0.62), vec3(0.98), hot);
+			ALPHA = clamp(max(wire * 0.72, hot * 0.94), 0.04, 0.96);
+		}
+		ROUGHNESS = 1.0;
+		SPECULAR = 0.0;
+	} else {
+		EMISSION = vec3(0.0);
+	}
 }
