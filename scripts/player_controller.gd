@@ -95,8 +95,6 @@ var _bot_facing_dirty: bool = true
 var _bot_view_stall_t: float = 0.0
 var _bot_orbit_moving: bool = false
 var _bot_probe_sphere: SphereShape3D
-var _bot_base_cam_y: float = 0.65
-var _bot_cam_y_inited: bool = false
 
 # Dynamic spray VFX nodes
 var _jet_mesh_inst: MeshInstance3D
@@ -1096,8 +1094,6 @@ func _step_bot(delta: float) -> void:
 			bot_status_changed.emit("All Clean!", 1.0, "")
 			set_spraying(false)
 			_bot_spray_hold_t = 0.0
-			if camera and _bot_cam_y_inited:
-				camera.position.y = lerpf(camera.position.y, _bot_base_cam_y, 1.0 - exp(-5.0 * delta))
 			_bot_vel = _bot_vel.lerp(Vector3.ZERO, 1.0 - exp(-4.0 * delta))
 			velocity.x = _bot_vel.x
 			velocity.z = _bot_vel.z
@@ -1174,15 +1170,6 @@ func _step_bot(delta: float) -> void:
 	if _nozzle_idx != desired_nozzle:
 		_nozzle_idx = desired_nozzle
 		_apply_nozzle_visuals()
-
-	# Human-like smooth crouching for low surfaces (chair legs, bottom slats, low curbs) so Bot sees under furniture!
-	if camera:
-		if not _bot_cam_y_inited:
-			_bot_base_cam_y = camera.position.y
-			_bot_cam_y_inited = true
-		var want_crouch := (not is_flat_floor) and (_bot_target_pos.y < 0.62 or obj_center.y < 0.58)
-		var target_cam_y := (_bot_base_cam_y - 0.48) if want_crouch else _bot_base_cam_y
-		camera.position.y = lerpf(camera.position.y, target_cam_y, 1.0 - exp(-5.0 * delta))
 
 	var eye := camera.global_position if camera else (global_position + Vector3(0, 1.55, 0))
 
@@ -1311,7 +1298,7 @@ func _build_bot_ring_map(surf: CleanableSurface) -> void:
 	var is_low_or_thin: bool = (rad < 0.25 or ctr.y < 0.68)
 	var r_far := clampf(rad + (1.75 if is_low_or_thin else 3.0), 1.95 if is_low_or_thin else 3.3, 3.0 if is_low_or_thin else 5.0)
 	var r_near := clampf(rad + (1.15 if is_low_or_thin else 1.85), 1.35 if is_low_or_thin else 2.25, 2.2 if is_low_or_thin else 3.6)
-	var probe_eye_h := 1.08 if is_low_or_thin else 1.55
+	var probe_eye_h := 1.55
 	var self_rids := [get_rid()]
 	for ch in surf.get_children():
 		if ch is CollisionObject3D:
