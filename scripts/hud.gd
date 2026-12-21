@@ -44,8 +44,11 @@ var _orig_adj_sat: float = 1.0
 var _orig_adj_bright: float = 1.0
 var _orig_adj_contrast: float = 1.0
 var _orig_fog_enabled: bool = false
+var _orig_fog_mode: int = 0
 var _orig_fog_color: Color = Color.BLACK
 var _orig_fog_density: float = 0.01
+var _orig_fog_depth_begin: float = 10.0
+var _orig_fog_depth_end: float = 100.0
 var _orig_fog_aerial: float = 0.0
 var _orig_fog_sky_affect: float = 1.0
 var _tool_buttons: Array[Button] = []
@@ -329,19 +332,25 @@ func set_vision_mode(mode: int) -> void:
 			_orig_adj_bright = env.adjustment_brightness
 			_orig_adj_contrast = env.adjustment_contrast
 			_orig_fog_enabled = env.fog_enabled
+			_orig_fog_mode = env.fog_mode
 			_orig_fog_color = env.fog_light_color
 			_orig_fog_density = env.fog_density
+			_orig_fog_depth_begin = env.fog_depth_begin
+			_orig_fog_depth_end = env.fog_depth_end
 			_orig_fog_aerial = env.fog_aerial_perspective
 			_orig_fog_sky_affect = env.fog_sky_affect
 		if _vision_mode > 0:
+			# Keep brightness HIGH so neon thermal & cyan wireframe stay super vibrant and readable!
+			# Use cool muted slate depth fog (0% fog up to 6m, fades landscape cleanly by 11.5m).
 			env.adjustment_enabled = true
-			env.adjustment_saturation = 0.0
-			env.adjustment_brightness = 0.22 if _vision_mode == 1 else 0.16
-			env.adjustment_contrast = 1.25
-			# Short-range dark fog hides distant landscape & background so Vision isn't long-range x-ray!
+			env.adjustment_saturation = 0.92 if _vision_mode == 1 else 1.05
+			env.adjustment_brightness = 0.92
+			env.adjustment_contrast = 1.15
 			env.fog_enabled = true
-			env.fog_light_color = Color(0.02, 0.025, 0.035)
-			env.fog_density = 0.28
+			env.fog_mode = Environment.FOG_MODE_DEPTH
+			env.fog_light_color = Color(0.11, 0.14, 0.21) if _vision_mode == 1 else Color(0.06, 0.10, 0.16)
+			env.fog_depth_begin = 6.0
+			env.fog_depth_end = 11.5
 			env.fog_aerial_perspective = 0.0
 			env.fog_sky_affect = 1.0
 		else:
@@ -350,8 +359,11 @@ func set_vision_mode(mode: int) -> void:
 			env.adjustment_brightness = _orig_adj_bright
 			env.adjustment_contrast = _orig_adj_contrast
 			env.fog_enabled = _orig_fog_enabled
+			env.fog_mode = _orig_fog_mode
 			env.fog_light_color = _orig_fog_color
 			env.fog_density = _orig_fog_density
+			env.fog_depth_begin = _orig_fog_depth_begin
+			env.fog_depth_end = _orig_fog_depth_end
 			env.fog_aerial_perspective = _orig_fog_aerial
 			env.fog_sky_affect = _orig_fog_sky_affect
 
@@ -360,14 +372,14 @@ func set_vision_mode(mode: int) -> void:
 			_vision_button.text = "Vision: Off (V)"
 			_vision_button.modulate = Color(1.0, 1.0, 1.0)
 		elif _vision_mode == 1:
-			_vision_button.text = "Vision: Thermal B&W"
-			_vision_button.modulate = Color(1.0, 0.80, 0.35)
+			_vision_button.text = "Vision: Thermal"
+			_vision_button.modulate = Color(1.0, 0.72, 0.28)
 		else:
 			_vision_button.text = "Vision: Wireframe"
-			_vision_button.modulate = Color(0.55, 0.92, 1.0)
+			_vision_button.modulate = Color(0.45, 0.92, 1.0)
 	if _vision_swap_button:
 		_vision_swap_button.visible = (_vision_mode > 0)
-		_vision_swap_button.text = "⇄ Wireframe (B)" if _vision_mode == 1 else "⇄ Thermal B&W (B)"
+		_vision_swap_button.text = "⇄ Wireframe (B)" if _vision_mode == 1 else "⇄ Thermal (B)"
 	_update_timer_display()
 
 
