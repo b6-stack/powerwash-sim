@@ -43,6 +43,11 @@ var _orig_adj_enabled: bool = false
 var _orig_adj_sat: float = 1.0
 var _orig_adj_bright: float = 1.0
 var _orig_adj_contrast: float = 1.0
+var _orig_fog_enabled: bool = false
+var _orig_fog_color: Color = Color.BLACK
+var _orig_fog_density: float = 0.01
+var _orig_fog_aerial: float = 0.0
+var _orig_fog_sky_affect: float = 1.0
 var _tool_buttons: Array[Button] = []
 var _pause_menu: PauseMenu
 
@@ -323,16 +328,32 @@ func set_vision_mode(mode: int) -> void:
 			_orig_adj_sat = env.adjustment_saturation
 			_orig_adj_bright = env.adjustment_brightness
 			_orig_adj_contrast = env.adjustment_contrast
+			_orig_fog_enabled = env.fog_enabled
+			_orig_fog_color = env.fog_light_color
+			_orig_fog_density = env.fog_density
+			_orig_fog_aerial = env.fog_aerial_perspective
+			_orig_fog_sky_affect = env.fog_sky_affect
 		if _vision_mode > 0:
 			env.adjustment_enabled = true
 			env.adjustment_saturation = 0.0
-			env.adjustment_brightness = 0.24 if _vision_mode == 1 else 0.18
+			env.adjustment_brightness = 0.22 if _vision_mode == 1 else 0.16
 			env.adjustment_contrast = 1.25
+			# Short-range dark fog hides distant landscape & background so Vision isn't long-range x-ray!
+			env.fog_enabled = true
+			env.fog_light_color = Color(0.02, 0.025, 0.035)
+			env.fog_density = 0.28
+			env.fog_aerial_perspective = 0.0
+			env.fog_sky_affect = 1.0
 		else:
 			env.adjustment_enabled = _orig_adj_enabled
 			env.adjustment_saturation = _orig_adj_sat
 			env.adjustment_brightness = _orig_adj_bright
 			env.adjustment_contrast = _orig_adj_contrast
+			env.fog_enabled = _orig_fog_enabled
+			env.fog_light_color = _orig_fog_color
+			env.fog_density = _orig_fog_density
+			env.fog_aerial_perspective = _orig_fog_aerial
+			env.fog_sky_affect = _orig_fog_sky_affect
 
 	if _vision_button:
 		if _vision_mode == 0:
