@@ -432,6 +432,39 @@ func is_world_point_dirty(world_pos: Vector3, world_normal: Vector3, check_radiu
 	return false
 
 
+func get_dirty_face_samples(max_samples: int = 36) -> Array[Dictionary]:
+	## Returns lightweight {pos, normal} samples of remaining dirty reachable faces
+	## so the Bot's 360° Coverage Planner can compute the exact best navigable viewpoints!
+	var out: Array[Dictionary] = []
+	if is_completed or _mdt == null or _mask_image == null or _tri_count <= 0 or not is_inside_tree():
+		return out
+	var res := mask_resolution
+	var g_basis := global_transform.basis
+	var tri_step := 1 if (_tri_count <= 140 or mesh_shape == 4) else maxi(1, _tri_count / max_samples)
+	for f in range(0, _tri_count, tri_step):
+		var i0 := _mdt.get_face_vertex(f, 0)
+		var i1 := _mdt.get_face_vertex(f, 1)
+		var i2 := _mdt.get_face_vertex(f, 2)
+		var uv0 := _mdt.get_vertex_uv(i0)
+		var uv1 := _mdt.get_vertex_uv(i1)
+		var uv2 := _mdt.get_vertex_uv(i2)
+		var v0 := _mdt.get_vertex(i0)
+		var v1 := _mdt.get_vertex(i1)
+		var v2 := _mdt.get_vertex(i2)
+		var world_n := (g_basis * _mdt.get_face_normal(f)).normalized()
+		for bc in [Vector3(0.333, 0.333, 0.334), Vector3(0.7, 0.15, 0.15), Vector3(0.15, 0.7, 0.15)]:
+			var uv_p: Vector2 = uv0 * bc.x + uv1 * bc.y + uv2 * bc.z
+			var px := clampi(int(uv_p.x * float(res)), 0, res - 1)
+			var py := clampi(int(uv_p.y * float(res)), 0, res - 1)
+			if _mask_image.get_pixel(px, py).r < 0.85:
+				var wp := to_global(v0 * bc.x + v1 * bc.y + v2 * bc.z)
+				out.append({"pos": wp, "normal": world_n})
+				if out.size() >= max_samples:
+					return out
+				break
+	return out
+
+
 func get_dirty_point_from_view(prefer_pos: Vector3) -> Dictionary:
 	## Scans the actual dirty mask pixels and maps them to world positions:
 	## - Returns {"found": bool, "facing": bool, "pos": Vector3}

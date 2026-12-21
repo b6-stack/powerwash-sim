@@ -84,11 +84,17 @@ var _bot_aim_pos: Vector3 = Vector3.ZERO
 var _bot_aim_inited: bool = false
 var _bot_vel: Vector3 = Vector3.ZERO
 var _bot_spray_hold_t: float = 0.0
-var _bot_side_idx: int = 0
-var _bot_sides_tried: int = 0
+# 360° Navigable Sightline Ring & Coverage Planner (24 angles = 15° steps around each prop!)
+const BOT_RING_SLOTS := 24
+var _bot_ring: Array[Dictionary] = [] # [{slot, angle, pos, eye, valid, tried}]
+var _bot_ring_valid_count: int = 0
+var _bot_ring_center: Vector3 = Vector3.ZERO
+var _bot_ring_goal_slot: int = -1
+var _bot_ring_path: Array[int] = [] # Navigable arc waypoints from current slot to goal slot
 var _bot_facing_dirty: bool = true
-var _bot_side_stall_t: float = 0.0
+var _bot_view_stall_t: float = 0.0
 var _bot_orbit_moving: bool = false
+var _bot_probe_sphere: SphereShape3D
 
 # Dynamic spray VFX nodes
 var _jet_mesh_inst: MeshInstance3D
@@ -1061,16 +1067,20 @@ func _step_bot(delta: float) -> void:
 				_rebuild_bot_queue()
 				_bot_target = _pop_next_bot_target()
 			_bot_stall_t = 0.0
-			_bot_side_stall_t = 0.0
-			_bot_sides_tried = 0
+			_bot_view_stall_t = 0.0
 			_bot_orbit_moving = false
+			_bot_ring.clear()
+			_bot_ring_path.clear()
+			_bot_ring_goal_slot = -1
+			_bot_ring_valid_count = 0
 			_bot_last_ratio = _bot_target.get_clean_ratio() if _bot_target != null else 0.0
 			if _bot_target != null:
-				var info := _bot_target.get_world_bounds_info()
-				var c: Vector3 = info["center"]
-				var init_ang := atan2(global_position.z - c.z, global_position.x - c.x)
-				_bot_side_idx = posmod(int(round(init_ang / (PI * 0.5))), 4)
-				_bot_orbit_angle = float(_bot_side_idx) * (PI * 0.5)
+				var nb := _bot_target.get_world_bounds_info()
+				var nsz: Vector3 = nb["size"]
+				var nis_floor: bool = (nsz.y <= 0.25 and maxf(nsz.x, nsz.z) >= 2.0)
+				if float(nb["radius"]) <= 4.5 and not nis_floor:
+					_build_bot_ring_map(_bot_target)
+					_plan_next_ring_view(_bot_target)
 		if _bot_target != null:
 			var eye_q := camera.global_position if camera else global_position
 			var view_res := _bot_target.get_dirty_point_from_view(eye_q)
@@ -1079,7 +1089,7 @@ func _step_bot(delta: float) -> void:
 			if not _bot_aim_inited:
 				_bot_aim_pos = _bot_target_pos
 				_bot_aim_inited = true
-			_bot_retarget_t = 0.45
+			_bot_retarget_t = 0.42
 		else:
 			bot_status_changed.emit("All Clean!", 1.0, "")
 			set_spraying(false)
@@ -1106,38 +1116,37 @@ func _step_bot(delta: float) -> void:
 				next_names.append(q.surface_title)
 				if next_names.size() >= 3:
 					break
-		var side_tag := (" [S%d]" % (_bot_side_idx + 1)) if not is_huge_surface else ""
-		bot_status_changed.emit(_bot_target.surface_title + side_tag, cur_ratio, ", ".join(next_names))
+		var view_tag := ""
+		if not is_huge_surface and _bot_ring_valid_count > 0:
+			var deg := _bot_ring_goal_slot * 15 if _bot_ring_goal_slot >= 0 else 0
+			view_tag = " [%d/%d views • %d°]" % [_bot_ring_valid_count, BOT_RING_SLOTS, deg]
+		bot_status_changed.emit(_bot_target.surface_title + view_tag, cur_ratio, ", ".join(next_names))
 
-	# Progress tracking & explicit 4-side rotation (NEVER gives up after just 1 side!)
+	# Progress tracking & 360° viewpoint replanning
 	if cur_ratio > _bot_last_ratio + 0.004:
 		_bot_last_ratio = cur_ratio
 		_bot_stall_t = 0.0
-		_bot_side_stall_t = 0.0
+		_bot_view_stall_t = 0.0
 	else:
 		_bot_stall_t += delta
 		if not _bot_orbit_moving:
-			_bot_side_stall_t += delta
+			_bot_view_stall_t += delta
 
-	# If remaining dirt is on the OTHER side of this 3D prop, OR this side stalled >= 3.0s -> walk +90° to next side!
 	if not is_huge_surface:
-		var need_next_side := ((not _bot_facing_dirty and not _bot_orbit_moving) or _bot_side_stall_t >= 3.2)
-		if need_next_side:
-			_bot_sides_tried += 1
-			_bot_side_stall_t = 0.0
+		var need_replan := ((not _bot_facing_dirty and not _bot_orbit_moving) or _bot_view_stall_t >= 2.8)
+		if need_replan:
+			if _bot_ring_goal_slot >= 0 and _bot_ring_goal_slot < _bot_ring.size():
+				_bot_ring[_bot_ring_goal_slot]["tried"] = true
+			_bot_view_stall_t = 0.0
 			_bot_spray_hold_t = 0.0
 			set_spraying(false)
-			if _bot_sides_tried >= 4:
-				# All 4 cardinal sides tried — temporarily move on and revisit in cleanup pass
-				_bot_skip[_bot_target.get_instance_id()] = 10.0
+			if not _plan_next_ring_view(_bot_target):
+				# No remaining dirty faces are visible from ANY navigable 360° angle right now
+				_bot_skip[_bot_target.get_instance_id()] = 12.0
 				_bot_target = null
 				_bot_stall_t = 0.0
-				_bot_sides_tried = 0
 				return
-			_bot_side_idx = (_bot_side_idx + 1) % 4
-			_bot_orbit_angle = float(_bot_side_idx) * (PI * 0.5)
-			_bot_orbit_moving = true
-			if _bot_sides_tried >= 2:
+			if _bot_stall_t >= 5.5:
 				toggle_fan_orientation()
 	elif _bot_stall_t >= 12.0:
 		_bot_skip[_bot_target.get_instance_id()] = 10.0
@@ -1151,7 +1160,7 @@ func _step_bot(delta: float) -> void:
 		select_tool(ToolType.WASHER)
 	var is_detailed := _bot_target.is_slat_or_detailed()
 	var desired_nozzle := 3
-	if _bot_side_stall_t >= 1.6 or cur_ratio >= 0.89:
+	if _bot_view_stall_t >= 1.5 or cur_ratio >= 0.89:
 		desired_nozzle = 0
 	elif cur_ratio >= 0.72 or (is_detailed and cur_ratio >= 0.55):
 		desired_nozzle = 1
@@ -1181,30 +1190,38 @@ func _step_bot(delta: float) -> void:
 	if camera:
 		camera.rotation.x = _pitch
 
-	# Explicit cardinal-side navigation for 3D props; smooth row-tracking for floors & giant walls!
-	var precision := (desired_nozzle <= 1) or _bot_side_stall_t >= 1.5
+	# Fluid 360° navigable arc steering around 3D props; smooth row-tracking for floors & giant walls!
 	var move_vec := Vector3.ZERO
 	var flat_center := Vector3(obj_center.x - global_position.x, 0.0, obj_center.z - global_position.z)
 	var center_dist := flat_center.length()
-	var safe_min_dist := clampf(obj_rad + 1.85, 2.35, 3.8) if not is_huge_surface else 2.2
 
 	if _bot_strafe_t > 0.0:
 		_bot_strafe_t -= delta
 		var fdir := flat_center.normalized() if center_dist > 0.05 else Vector3.FORWARD
 		var sdir := Vector3(-fdir.z, 0.0, fdir.x) * _bot_strafe_dir
 		move_vec = (sdir * 0.9 - fdir * 0.25).normalized()
-	elif not is_huge_surface:
-		var orbit_r := clampf(obj_rad + (2.05 if precision else 2.75), 2.55 if precision else 3.25, 4.8)
-		var goal := Vector3(obj_center.x + cos(_bot_orbit_angle) * orbit_r, global_position.y, obj_center.z + sin(_bot_orbit_angle) * orbit_r)
-		var to_goal := Vector3(goal.x - global_position.x, 0.0, goal.z - global_position.z)
-		if to_goal.length() > 0.45:
-			move_vec = to_goal.normalized() * clampf(to_goal.length() * 0.78, 0.40, 0.95)
+	elif not is_huge_surface and not _bot_ring_path.is_empty():
+		var wp_slot: int = _bot_ring_path[0]
+		var wp_pos: Vector3 = _bot_ring[wp_slot]["pos"]
+		var to_wp := Vector3(wp_pos.x - global_position.x, 0.0, wp_pos.z - global_position.z)
+		var wp_dist := to_wp.length()
+		var arrive_r := 0.55 if _bot_ring_path.size() == 1 else 0.85
+		if wp_dist <= arrive_r:
+			_bot_ring_path.pop_front()
+			if _bot_ring_path.is_empty():
+				_bot_orbit_moving = false
+		else:
+			_bot_orbit_moving = true
+			move_vec = to_wp.normalized() * clampf(wp_dist * 0.9, 0.45, 0.96)
+	elif not is_huge_surface and _bot_ring_goal_slot >= 0 and _bot_ring_goal_slot < _bot_ring.size():
+		var gp: Vector3 = _bot_ring[_bot_ring_goal_slot]["pos"]
+		var tg := Vector3(gp.x - global_position.x, 0.0, gp.z - global_position.z)
+		if tg.length() > 0.65:
+			_bot_orbit_moving = true
+			move_vec = tg.normalized() * 0.72
 		else:
 			_bot_orbit_moving = false
-		if center_dist < safe_min_dist and center_dist > 0.05:
-			move_vec = (move_vec - flat_center.normalized() * 1.15).normalized() * 0.78
 	else:
-		# Flat floor / carpet / giant wall: glide to comfortable standoff directly facing the active row!
 		var ideal_dist := 3.8 if is_flat_floor else (4.4 if desired_nozzle == 3 else 3.2)
 		var flat_to := Vector3(to_tgt.x, 0.0, to_tgt.z)
 		if flat_to.length_squared() > 0.01:
@@ -1215,7 +1232,7 @@ func _step_bot(delta: float) -> void:
 				move_vec = -fwd_dir * 0.65
 
 	var target_v := move_vec * (move_speed * 0.88 * speed_mult)
-	var vel_blend := 1.0 - exp(-4.0 * delta)
+	var vel_blend := 1.0 - exp(-4.2 * delta)
 	_bot_vel = _bot_vel.lerp(target_v, vel_blend)
 	velocity.x = _bot_vel.x
 	velocity.z = _bot_vel.z
@@ -1228,13 +1245,15 @@ func _step_bot(delta: float) -> void:
 	if move_vec.length_squared() > 0.08:
 		if global_position.distance_squared_to(_bot_last_pos) < 0.00025:
 			_bot_stuck_t += delta
-			if _bot_stuck_t > 0.95:
-				if _bot_orbit_moving and not is_huge_surface:
-					# Cardinal side blocked by wall/prop -> immediately try the next open side!
-					_bot_side_idx = (_bot_side_idx + 1) % 4
-					_bot_orbit_angle = float(_bot_side_idx) * (PI * 0.5)
-					_bot_sides_tried += 1
-				_bot_strafe_t = 0.95
+			if _bot_stuck_t > 0.90:
+				if not is_huge_surface and _bot_ring_goal_slot >= 0 and _bot_ring_goal_slot < _bot_ring.size():
+					# Mark blocked node invalid and immediately replan along the open 360° arc!
+					_bot_ring[_bot_ring_goal_slot]["tried"] = true
+					_bot_ring_path.clear()
+					if not _plan_next_ring_view(_bot_target):
+						_bot_skip[_bot_target.get_instance_id()] = 12.0
+						_bot_target = null
+				_bot_strafe_t = 0.65
 				_bot_strafe_dir = -_bot_strafe_dir
 				_bot_stuck_t = 0.0
 		else:
@@ -1260,6 +1279,158 @@ func _step_bot(delta: float) -> void:
 		if _spray_accum >= 0.036:
 			_spray_accum = 0.0
 			_perform_spray_casts()
+
+
+func _build_bot_ring_map(surf: CleanableSurface) -> void:
+	## Builds a lightweight 24-angle (every 15° around 360°) navigable sightline ring
+	## around the target object using real floor, clearance, and line-of-sight physics probes!
+	_bot_ring.clear()
+	_bot_ring_valid_count = 0
+	if surf == null or not is_instance_valid(surf) or get_world_3d() == null:
+		return
+	var binfo := surf.get_world_bounds_info()
+	var ctr: Vector3 = binfo["center"]
+	var rad: float = float(binfo["radius"])
+	_bot_ring_center = ctr
+
+	var space := get_world_3d().direct_space_state
+	var r_far := clampf(rad + 3.0, 3.3, 5.0)
+	var r_near := clampf(rad + 1.85, 2.25, 3.6)
+	var self_rids := [get_rid()]
+	for ch in surf.get_children():
+		if ch is CollisionObject3D:
+			self_rids.append((ch as CollisionObject3D).get_rid())
+
+	if _bot_probe_sphere == null:
+		_bot_probe_sphere = SphereShape3D.new()
+		_bot_probe_sphere.radius = 0.36
+
+	for s in range(BOT_RING_SLOTS):
+		var ang := (float(s) / float(BOT_RING_SLOTS)) * TAU
+		var dir := Vector3(cos(ang), 0.0, sin(ang))
+		var valid := false
+		var chosen_pos := Vector3(ctr.x + dir.x * r_far, global_position.y, ctr.z + dir.z * r_far)
+		var chosen_eye := chosen_pos + Vector3(0, 1.55, 0)
+
+		for try_r in [r_far, r_near]:
+			var cand := Vector3(ctr.x + dir.x * try_r, global_position.y, ctr.z + dir.z * try_r)
+			# 1. Grounded floor check
+			var gq := PhysicsRayQueryParameters3D.create(cand + Vector3(0, 1.4, 0), cand + Vector3(0, -1.6, 0))
+			gq.collision_mask = 1
+			gq.exclude = [get_rid()]
+			var gh := space.intersect_ray(gq)
+			if gh.is_empty():
+				continue
+			var fy: float = (gh["position"] as Vector3).y
+			var stand_pos := Vector3(cand.x, fy, cand.z)
+
+			# 2. Player body clearance check (layers 1 | 2 catches walls, InvisibleBounds & props!)
+			var sq := PhysicsShapeQueryParameters3D.new()
+			sq.shape = _bot_probe_sphere
+			sq.transform = Transform3D(Basis.IDENTITY, stand_pos + Vector3(0, 0.95, 0))
+			sq.collision_mask = 3
+			sq.exclude = [get_rid()]
+			if not space.intersect_shape(sq, 1).is_empty():
+				continue
+
+			# 3. Clean line-of-sight check from candidate eye directly to target object!
+			var c_eye := stand_pos + Vector3(0, 1.55, 0)
+			var lq := PhysicsRayQueryParameters3D.create(c_eye, ctr)
+			lq.collision_mask = 1
+			lq.exclude = self_rids
+			var lh := space.intersect_ray(lq)
+			if not lh.is_empty():
+				continue
+
+			valid = true
+			chosen_pos = stand_pos
+			chosen_eye = c_eye
+			break
+
+		_bot_ring.append({"slot": s, "angle": ang, "pos": chosen_pos, "eye": chosen_eye, "valid": valid, "tried": false})
+		if valid:
+			_bot_ring_valid_count += 1
+
+
+func _plan_next_ring_view(surf: CleanableSurface) -> bool:
+	## Greedy 360° viewpoint coverage planner: picks the nearest unobstructed angle
+	## that sees the MOST remaining dirty faces, then builds a smooth navigable arc path around obstacles!
+	if _bot_ring.is_empty() or _bot_ring_valid_count <= 0:
+		return false
+	var samples := surf.get_dirty_face_samples(40)
+	if samples.is_empty():
+		return false
+
+	# Find which ring slot is currently closest to the Bot
+	var cur_ang := atan2(global_position.z - _bot_ring_center.z, global_position.x - _bot_ring_center.x)
+	var cur_slot := posmod(int(round((cur_ang / TAU) * float(BOT_RING_SLOTS))), BOT_RING_SLOTS)
+
+	var best_slot := -1
+	var best_score := -1.0
+	for i in range(_bot_ring.size()):
+		var node: Dictionary = _bot_ring[i]
+		if not bool(node["valid"]) or bool(node["tried"]):
+			continue
+		var v_eye: Vector3 = node["eye"]
+		var visible_dirty := 0
+		for sm in samples:
+			var fp: Vector3 = sm["pos"]
+			var fn: Vector3 = sm["normal"]
+			var to_e := v_eye - fp
+			if to_e.length_squared() > 0.01 and fn.dot(to_e.normalized()) > 0.14:
+				visible_dirty += 1
+		if visible_dirty <= 0:
+			continue
+		var raw_diff := absi(i - cur_slot)
+		var ring_hops := mini(raw_diff, BOT_RING_SLOTS - raw_diff)
+		var score := float(visible_dirty) / (1.0 + 0.16 * float(ring_hops))
+		if score > best_score:
+			best_score = score
+			best_slot = i
+
+	if best_slot < 0:
+		return false
+
+	_bot_ring_goal_slot = best_slot
+	_bot_ring_path = _build_ring_arc_path(cur_slot, best_slot)
+	_bot_orbit_moving = not _bot_ring_path.is_empty()
+	return true
+
+
+func _build_ring_arc_path(from_slot: int, to_slot: int) -> Array[int]:
+	## Finds the shortest unobstructed CW or CCW arc along valid 360° ring slots (curves smoothly around walls!).
+	var cw: Array[int] = []
+	var cw_ok := true
+	var cur := from_slot
+	for _step in range(BOT_RING_SLOTS):
+		if cur == to_slot:
+			break
+		cur = (cur + 1) % BOT_RING_SLOTS
+		if not bool(_bot_ring[cur]["valid"]):
+			cw_ok = false
+			break
+		cw.append(cur)
+
+	var ccw: Array[int] = []
+	var ccw_ok := true
+	cur = from_slot
+	for _step in range(BOT_RING_SLOTS):
+		if cur == to_slot:
+			break
+		cur = posmod(cur - 1, BOT_RING_SLOTS)
+		if not bool(_bot_ring[cur]["valid"]):
+			ccw_ok = false
+			break
+		ccw.append(cur)
+
+	if cw_ok and ccw_ok:
+		return cw if cw.size() <= ccw.size() else ccw
+	if cw_ok:
+		return cw
+	if ccw_ok:
+		return ccw
+	# If both arcs have a tiny obstacle gap, go directly to the valid goal node
+	return [to_slot]
 
 
 func _rebuild_bot_queue() -> void:
