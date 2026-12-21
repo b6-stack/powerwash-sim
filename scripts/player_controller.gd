@@ -11,6 +11,7 @@ signal fan_orientation_changed(is_vertical: bool)
 signal tool_changed(tool_name: String, tool_idx: int)
 signal target_changed(surface_name: String, ratio: float, in_range: bool)
 signal bot_status_changed(current_name: String, cur_ratio: float, next_list: String)
+signal demo_recording_changed(is_recording: bool, sample_count: int, save_path: String)
 
 enum ToolType { WASHER = 0, BUCKET = 1, FOAM = 2, MOP = 3 }
 
@@ -100,6 +101,28 @@ var _bot_wall_norm: Vector3 = Vector3.ZERO
 var _bot_foam_t: float = 0.0
 var _bot_foam_done: Dictionary = {} # instance_id -> true once pre-foamed
 var _bot_probe_sphere: SphereShape3D
+
+# Rich behavioral demo recorder (user://bot_demo.jsonl, toggled via F9 or Pause Menu)
+const DEMO_SAVE_PATH := "user://bot_demo.jsonl"
+var _demo_rec: bool = false
+var _demo_file: FileAccess = null
+var _demo_t: float = 0.0
+var _demo_accum: float = 0.0
+var _demo_samples: int = 0
+var _demo_last_yaw: float = 0.0
+var _demo_last_pitch: float = 0.0
+var _demo_last_hit_pos: Vector3 = Vector3.ZERO
+var _demo_has_last_hit: bool = false
+var _demo_last_surf_id: int = 0
+var _demo_last_surf_name: String = ""
+var _demo_last_surf_ratio: float = 0.0
+var _demo_surf_enter_t: float = 0.0
+var _demo_spray_start_t: float = 0.0
+var _demo_last_vision: int = 0
+var _demo_last_hit_surf: CleanableSurface = null
+var _demo_last_hit_valid: bool = false
+var _demo_last_hit_dict: Dictionary = {}
+var _demo_last_surf_completed_id: int = 0
 
 # Dynamic spray VFX nodes
 var _jet_mesh_inst: MeshInstance3D
@@ -458,7 +481,14 @@ func set_aim_input(vec: Vector2) -> void:
 func select_tool(idx: int) -> void:
 	if idx == ToolType.MOP and has_node("/root/GameState") and not get_node("/root/GameState").is_mop_unlocked():
 		return
+	var prev_tool := _tool_idx
 	_tool_idx = clampi(idx, 0, TOOL_NAMES.size() - 1)
+	if _demo_rec and prev_tool != _tool_idx:
+		_demo_log_event("tool_change", {
+			"from": prev_tool, "to": _tool_idx,
+			"surf_kind": _demo_classify_surface(_demo_last_hit_surf),
+			"surf_ratio": snappedf(_demo_last_surf_ratio, 0.001),
+		})
 	_is_spraying = false
 	_apply_tool_visuals()
 
@@ -493,9 +523,17 @@ func _apply_tool_visuals() -> void:
 func set_spraying(active: bool) -> void:
 	if _tool_idx == ToolType.BUCKET:
 		if active:
+			if _demo_rec:
+				_demo_log_event("bucket_slosh", {"surf_kind": _demo_classify_surface(_demo_last_hit_surf), "surf_ratio": snappedf(_demo_last_surf_ratio, 0.001)})
 			_throw_bucket_slosh()
 		_is_spraying = false
 		return
+	if _demo_rec and active != _is_spraying:
+		if active:
+			_demo_spray_start_t = _demo_t
+			_demo_log_event("spray_start", {"surf_kind": _demo_classify_surface(_demo_last_hit_surf), "surf_ratio": snappedf(_demo_last_surf_ratio, 0.001)})
+		else:
+			_demo_log_event("spray_stop", {"hold_s": snappedf(_demo_t - _demo_spray_start_t, 0.01), "surf_kind": _demo_classify_surface(_demo_last_hit_surf), "surf_ratio": snappedf(_demo_last_surf_ratio, 0.001)})
 
 	_is_spraying = active
 	if active:
@@ -563,12 +601,17 @@ func _throw_bucket_slosh() -> void:
 
 
 func cycle_nozzle(step: int = 1) -> void:
+	var prev_n := _nozzle_idx
 	_nozzle_idx = posmod(_nozzle_idx + step, NOZZLES.size())
+	if _demo_rec and prev_n != _nozzle_idx:
+		_demo_log_event("nozzle_change", {"from": prev_n, "to": _nozzle_idx, "surf_kind": _demo_classify_surface(_demo_last_hit_surf), "surf_ratio": snappedf(_demo_last_surf_ratio, 0.001)})
 	_apply_nozzle_visuals()
 
 
 func toggle_fan_orientation() -> void:
 	_fan_vertical = not _fan_vertical
+	if _demo_rec:
+		_demo_log_event("fan_flip", {"surf_kind": _demo_classify_surface(_demo_last_hit_surf)})
 	_jet_dirty = true
 	fan_orientation_changed.emit(_fan_vertical)
 	_rebuild_jet_mesh(maxf(1.2, _last_hit_dist()))
@@ -690,6 +733,8 @@ func _unhandled_input(event: InputEvent) -> void:
 				select_tool(ToolType.MOP)
 			elif ke.keycode == KEY_TAB:
 				cycle_tool()
+			elif ke.keycode == KEY_F9:
+				toggle_demo_recording()
 
 
 func _rotate_look(delta_rad: Vector2) -> void:
@@ -727,6 +772,13 @@ func _process(delta: float) -> void:
 			_mop_node.position = _mop_node.position.lerp(Vector3(0.28, -0.26, -0.58), minf(1.0, delta * 10.0))
 			_mop_node.rotation.y = lerpf(_mop_node.rotation.y, 0.0, minf(1.0, delta * 10.0))
 	_update_audio(delta)
+	if _demo_rec:
+		_demo_tick(delta)
+
+
+func _exit_tree() -> void:
+	if _demo_rec:
+		stop_demo_recording()
 
 
 func _update_audio(delta: float) -> void:
@@ -850,6 +902,9 @@ func _update_aim_and_fx(delta: float) -> void:
 			var p := (col as Node).get_parent()
 			if p is CleanableSurface:
 				clean_surf = p as CleanableSurface
+	_demo_last_hit_valid = has_hit
+	_demo_last_hit_dict = hit
+	_demo_last_hit_surf = clean_surf
 
 	var t_name := clean_surf.surface_title if clean_surf != null else ""
 	var t_ratio := clean_surf.get_clean_ratio() if clean_surf != null else 0.0
@@ -1726,3 +1781,276 @@ func _pop_next_bot_target() -> CleanableSurface:
 	var picked: CleanableSurface = _bot_queue[best_i]
 	_bot_queue.remove_at(best_i)
 	return picked
+
+
+# --- Rich Behavioral Demo Recorder (for cloning player habits into the Auto-Clean Bot) ---
+
+func is_recording_demo() -> bool:
+	return _demo_rec
+
+
+func get_demo_sample_count() -> int:
+	return _demo_samples
+
+
+func toggle_demo_recording() -> bool:
+	if _demo_rec:
+		stop_demo_recording()
+		return false
+	return start_demo_recording()
+
+
+func start_demo_recording() -> bool:
+	if _demo_rec:
+		return true
+	_demo_file = FileAccess.open(DEMO_SAVE_PATH, FileAccess.WRITE)
+	if _demo_file == null:
+		push_warning("DemoRecorder: failed to open %s" % DEMO_SAVE_PATH)
+		return false
+	_demo_rec = true
+	_demo_t = 0.0
+	_demo_accum = 0.0
+	_demo_samples = 0
+	_demo_last_yaw = _yaw
+	_demo_last_pitch = _pitch
+	_demo_has_last_hit = false
+	_demo_last_surf_id = 0
+	_demo_last_surf_name = ""
+	_demo_last_surf_ratio = 0.0
+	_demo_surf_enter_t = 0.0
+	_demo_spray_start_t = 0.0
+	_demo_last_surf_completed_id = 0
+	var meta := {
+		"type": "meta",
+		"event": "start",
+		"ts": Time.get_datetime_string_from_system(false, true),
+		"platform": OS.get_name(),
+		"move_speed": move_speed,
+		"look_sens": _sens_mult,
+		"invert_y": _invert_y,
+		"path_abs": ProjectSettings.globalize_path(DEMO_SAVE_PATH),
+	}
+	if has_node("/root/GameState"):
+		var gs = get_node("/root/GameState")
+		meta["version"] = str(gs.APP_VERSION)
+		meta["free_play"] = bool(gs.free_play)
+		meta["free_play_max"] = bool(gs.free_play_max_upgrades)
+		meta["upgrades"] = gs.upgrade_levels.duplicate()
+		meta["proc_theme"] = str(gs.proc_theme)
+		meta["proc_seed"] = int(gs.proc_seed)
+		meta["proc_scale"] = float(gs.proc_scale)
+		meta["proc_density"] = float(gs.proc_density)
+		meta["proc_dirt"] = float(gs.proc_dirt_level)
+		meta["vision_mode"] = _demo_get_vision_mode()
+		_demo_last_vision = int(meta["vision_mode"])
+	_demo_write(meta)
+	print("[DemoRecorder] STARTED -> %s" % ProjectSettings.globalize_path(DEMO_SAVE_PATH))
+	demo_recording_changed.emit(true, 0, ProjectSettings.globalize_path(DEMO_SAVE_PATH))
+	return true
+
+
+func stop_demo_recording() -> void:
+	if not _demo_rec:
+		return
+	var abs_p := ProjectSettings.globalize_path(DEMO_SAVE_PATH)
+	_demo_write({
+		"type": "meta",
+		"event": "stop",
+		"t": snappedf(_demo_t, 0.001),
+		"samples": _demo_samples,
+		"path_abs": abs_p,
+	})
+	if _demo_file != null:
+		_demo_file.flush()
+		_demo_file.close()
+		_demo_file = null
+	_demo_rec = false
+	print("[DemoRecorder] STOPPED (%d samples, %.1fs) -> %s" % [_demo_samples, _demo_t, abs_p])
+	demo_recording_changed.emit(false, _demo_samples, abs_p)
+
+
+func _demo_write(d: Dictionary) -> void:
+	if _demo_file != null:
+		_demo_file.store_line(JSON.stringify(d))
+
+
+func _demo_classify_surface(s: CleanableSurface) -> String:
+	if s == null or not is_instance_valid(s):
+		return "none"
+	if s.is_glass:
+		return "glass"
+	var sz: Vector3 = s.get_world_bounds_info()["size"]
+	if _bot_is_floor_surface(s, sz):
+		return "floor"
+	if s.mesh_shape == 4:
+		return "slat"
+	if _bot_is_wall_surface(s, sz):
+		return "wall"
+	if sz.y >= maxf(sz.x, sz.z) * 1.6 and minf(sz.x, sz.z) <= 0.45 and sz.y >= 0.35:
+		return "thin_post"
+	if s.mesh_shape == 5:
+		return "lathe"
+	if maxf(sz.x, sz.z) >= 2.0:
+		return "broad_flat"
+	return "small_prop"
+
+
+func _demo_log_event(ev_name: String, extra: Dictionary = {}) -> void:
+	if not _demo_rec:
+		return
+	var d := {
+		"type": "event",
+		"event": ev_name,
+		"t": snappedf(_demo_t, 0.001),
+		"tool": _tool_idx,
+		"nozzle": _nozzle_idx,
+		"fan_v": _fan_vertical,
+		"spray": _is_spraying,
+	}
+	for k in extra.keys():
+		d[k] = extra[k]
+	_demo_write(d)
+
+
+func _demo_get_vision_mode() -> int:
+	if _demo_last_hit_surf != null and is_instance_valid(_demo_last_hit_surf):
+		return int(_demo_last_hit_surf._vision_mode)
+	var nodes := get_tree().get_nodes_in_group("cleanable") if get_tree() != null else []
+	if not nodes.is_empty() and nodes[0] is CleanableSurface:
+		return int((nodes[0] as CleanableSurface)._vision_mode)
+	return 0
+
+
+func _demo_tick(delta: float) -> void:
+	_demo_t += delta
+	_demo_accum += delta
+	var cur_vis := _demo_get_vision_mode()
+	if cur_vis != _demo_last_vision:
+		_demo_last_vision = cur_vis
+		_demo_log_event("vision_toggle", {
+			"mode": cur_vis,
+			"surf_name": _demo_last_surf_name,
+			"surf_ratio": snappedf(_demo_last_surf_ratio, 0.001),
+		})
+	if _demo_accum < 0.066: # ~15 Hz high-resolution behavioral capture
+		return
+	var dt := _demo_accum
+	_demo_accum = 0.0
+
+	var yaw_rate := wrapf(_yaw - _demo_last_yaw, -PI, PI) / maxf(0.001, dt)
+	var pitch_rate := (_pitch - _demo_last_pitch) / maxf(0.001, dt)
+	_demo_last_yaw = _yaw
+	_demo_last_pitch = _pitch
+
+	var surf := _demo_last_hit_surf if (_demo_last_hit_surf != null and is_instance_valid(_demo_last_hit_surf)) else null
+	var eye := camera.global_position if camera else (global_position + Vector3(0, 1.55, 0))
+	var surf_id := surf.get_instance_id() if surf != null else 0
+	var surf_name := surf.surface_title if surf != null else ""
+	var surf_kind := _demo_classify_surface(surf)
+	var surf_ratio := surf.get_clean_ratio() if surf != null else 0.0
+	var clean_delta := 0.0
+
+	if surf_id != _demo_last_surf_id:
+		if _demo_last_surf_id != 0:
+			_demo_log_event("surface_switch", {
+				"from_name": _demo_last_surf_name,
+				"from_ratio": snappedf(_demo_last_surf_ratio, 0.001),
+				"dwell_s": snappedf(_demo_t - _demo_surf_enter_t, 0.01),
+				"to_name": surf_name,
+				"to_kind": surf_kind,
+				"to_ratio": snappedf(surf_ratio, 0.001),
+			})
+		_demo_last_surf_id = surf_id
+		_demo_last_surf_name = surf_name
+		_demo_last_surf_ratio = surf_ratio
+		_demo_surf_enter_t = _demo_t
+		_demo_has_last_hit = false
+	else:
+		clean_delta = surf_ratio - _demo_last_surf_ratio
+		_demo_last_surf_ratio = surf_ratio
+
+	if surf != null and surf.is_completed and _demo_last_surf_completed_id != surf_id:
+		_demo_last_surf_completed_id = surf_id
+		_demo_log_event("surface_complete", {
+			"surf_name": surf_name,
+			"surf_kind": surf_kind,
+			"dwell_s": snappedf(_demo_t - _demo_surf_enter_t, 0.01),
+		})
+
+	var hit_dist := -1.0
+	var view_dot := 0.0
+	var is_dirty := false
+	var aim_speed := 0.0
+	var sweep_lat := 0.0
+	var sweep_vert := 0.0
+	var orbit_deg := 0.0
+	var hpos_arr := []
+	var hnorm_arr := []
+	var s_sz_arr := []
+	var aim_rel_arr := []
+	if _demo_last_hit_valid and _demo_last_hit_dict.has("position"):
+		var hp: Vector3 = _demo_last_hit_dict["position"]
+		var hn: Vector3 = _demo_last_hit_dict["normal"]
+		hit_dist = eye.distance_to(hp)
+		var to_e := (eye - hp).normalized()
+		view_dot = hn.dot(to_e)
+		hpos_arr = [snappedf(hp.x, 0.005), snappedf(hp.y, 0.005), snappedf(hp.z, 0.005)]
+		hnorm_arr = [snappedf(hn.x, 0.01), snappedf(hn.y, 0.01), snappedf(hn.z, 0.01)]
+		if _demo_has_last_hit:
+			var dp := hp - _demo_last_hit_pos
+			aim_speed = dp.length() / maxf(0.001, dt)
+			sweep_vert = dp.y / maxf(0.001, dt)
+			sweep_lat = Vector2(dp.x, dp.z).length() / maxf(0.001, dt)
+		_demo_last_hit_pos = hp
+		_demo_has_last_hit = true
+		if surf != null:
+			is_dirty = surf.is_world_point_dirty(hp, hn, 0.25)
+			var bi := surf.get_world_bounds_info()
+			var sc: Vector3 = bi["center"]
+			var ss: Vector3 = bi["size"]
+			s_sz_arr = [snappedf(ss.x, 0.01), snappedf(ss.y, 0.01), snappedf(ss.z, 0.01)]
+			aim_rel_arr = [snappedf(hp.x - sc.x, 0.005), snappedf(hp.y - sc.y, 0.005), snappedf(hp.z - sc.z, 0.005)]
+			orbit_deg = snappedf(rad_to_deg(atan2(global_position.z - sc.z, global_position.x - sc.x)), 0.5)
+	else:
+		_demo_has_last_hit = false
+
+	_demo_write({
+		"type": "sample",
+		"t": snappedf(_demo_t, 0.001),
+		"dt": snappedf(dt, 0.001),
+		"pos": [snappedf(global_position.x, 0.005), snappedf(global_position.y, 0.005), snappedf(global_position.z, 0.005)],
+		"vel": [snappedf(velocity.x, 0.01), snappedf(velocity.y, 0.01), snappedf(velocity.z, 0.01)],
+		"spd_h": snappedf(Vector2(velocity.x, velocity.z).length(), 0.01),
+		"yaw": snappedf(_yaw, 0.002),
+		"pitch": snappedf(_pitch, 0.002),
+		"yaw_rate": snappedf(yaw_rate, 0.01),
+		"pitch_rate": snappedf(pitch_rate, 0.01),
+		"move_in": [snappedf(_move_input.x, 0.01), snappedf(_move_input.y, 0.01)],
+		"tool": _tool_idx,
+		"nozzle": _nozzle_idx,
+		"fan_v": _fan_vertical,
+		"spray": _is_spraying,
+		"vision": cur_vis,
+		"surf": surf_name,
+		"kind": surf_kind,
+		"shape": surf.mesh_shape if surf != null else -1,
+		"style": surf.surface_style if surf != null else -1,
+		"thick": snappedf(surf.initial_thickness, 0.01) if surf != null else 0.0,
+		"thresh": snappedf(surf.completion_threshold, 0.01) if surf != null else 0.0,
+		"ratio": snappedf(surf_ratio, 0.0005),
+		"dratio": snappedf(clean_delta, 0.0005),
+		"dirty": is_dirty,
+		"dist": snappedf(hit_dist, 0.01),
+		"dot": snappedf(view_dot, 0.01),
+		"aim_spd": snappedf(aim_speed, 0.01),
+		"sw_lat": snappedf(sweep_lat, 0.01),
+		"sw_vert": snappedf(sweep_vert, 0.01),
+		"orbit_deg": orbit_deg,
+		"hpos": hpos_arr,
+		"hnorm": hnorm_arr,
+		"s_sz": s_sz_arr,
+		"aim_rel": aim_rel_arr,
+	})
+	_demo_samples += 1
+	if _demo_samples % 30 == 0 and _demo_file != null:
+		_demo_file.flush()

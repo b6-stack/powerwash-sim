@@ -141,6 +141,16 @@ func _build_ui() -> void:
 		_main_box.visible = false
 		_options_box.visible = true
 	)
+	var rec_btn_ref: Array = [null]
+	var rec_btn := _add_btn(_main_box, "Record Bot Demo (F9)", func():
+		var player_n := get_tree().current_scene.find_child("Player", true, false) if get_tree().current_scene else null
+		if player_n != null and player_n.has_method("toggle_demo_recording"):
+			var active: bool = bool(player_n.call("toggle_demo_recording"))
+			var cnt: int = int(player_n.call("get_demo_sample_count"))
+			(rec_btn_ref[0] as Button).text = ("STOP Demo Recording (%d pts)" % cnt) if active else ("Record Bot Demo (F9) — Saved %d pts" % cnt)
+	)
+	rec_btn_ref[0] = rec_btn
+	rec_btn.modulate = Color(1.0, 0.72, 0.58)
 	_add_btn(_main_box, "Restart Job", func(): gs.restart_current_level())
 	_add_btn(_main_box, "Main Menu", func(): gs.return_to_menu())
 	if not OS.has_feature("web") and not OS.has_feature("ios"):

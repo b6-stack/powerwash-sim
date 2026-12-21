@@ -3,7 +3,7 @@ extends Node
 ## Global game state, persistent options, bankroll, scoring, and job configuration.
 
 const SAVE_PATH := "user://powerwash_save.cfg"
-const APP_VERSION := "v0.9.28"
+const APP_VERSION := "v0.9.29"
 
 const VISION_PALETTES := [
 	{
