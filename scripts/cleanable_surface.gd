@@ -12,9 +12,21 @@ signal completed(surface_name: String)
 @export var clean_color: Color = Color(0.85, 0.87, 0.90)
 @export var dirt_color: Color = Color(0.24, 0.20, 0.14)
 @export var grime_accent: Color = Color(0.14, 0.17, 0.10)
-@export var uv_scale: float = 4.0
-@export var box_size: Vector3 = Vector3.ZERO ## If non-zero, generates a cleanable box with non-overlapping UVs.
-@export var completion_threshold: float = 0.97
+@export var uv_scale: float = 1.0
+@export_enum("Plain", "Tile", "Brick", "Wood", "Stone", "Metal", "Foliage", "Siding", "Grate", "Soil", "Shingles") var surface_style: int = 0
+@export var is_glass: bool = false
+@export_enum("Auto", "Box", "Cylinder", "BevelBox", "Slats", "Lathe") var mesh_shape: int = 0
+@export var box_size: Vector3 = Vector3.ZERO ## Used by Box, BevelBox, and Slats.
+@export var bevel_size: float = 0.03 ## Edge chamfer size for BevelBox.
+@export var cyl_top_radius: float = 0.25
+@export var cyl_bottom_radius: float = 0.25
+@export var cyl_height: float = 1.0
+@export var cyl_segments: int = 16
+@export var slat_count: int = 5
+@export var slat_gap: float = 0.025
+@export var lathe_profile: PackedVector2Array = PackedVector2Array() ## (radius, y) pairs from bottom to top.
+@export var completion_threshold: float = 0.94
+@export var initial_thickness: float = 0.0 ## Extra grime thickness (0..1) for tougher sludge levels.
 
 var is_completed: bool = false
 var _mask_image: Image
@@ -51,7 +63,22 @@ func _process(delta: float) -> void:
 
 func _setup_mesh() -> void:
 	var arr_mesh: ArrayMesh
-	if box_size != Vector3.ZERO:
+	if is_glass and box_size != Vector3.ZERO:
+		arr_mesh = _build_glass_pane_mesh(box_size)
+		mesh = arr_mesh
+	elif mesh_shape == 2:
+		arr_mesh = _build_cylinder_mesh(cyl_top_radius, cyl_bottom_radius, cyl_height, cyl_segments)
+		mesh = arr_mesh
+	elif mesh_shape == 3 and box_size != Vector3.ZERO:
+		arr_mesh = _build_bevel_box_mesh(box_size, bevel_size)
+		mesh = arr_mesh
+	elif mesh_shape == 4 and box_size != Vector3.ZERO:
+		arr_mesh = _build_slats_mesh(box_size, slat_count, slat_gap)
+		mesh = arr_mesh
+	elif mesh_shape == 5 and lathe_profile.size() >= 2:
+		arr_mesh = _build_lathe_mesh(lathe_profile, cyl_segments)
+		mesh = arr_mesh
+	elif box_size != Vector3.ZERO:
 		arr_mesh = _build_atlas_box_mesh(box_size)
 		mesh = arr_mesh
 	elif mesh is ArrayMesh:
@@ -68,18 +95,21 @@ func _setup_mesh() -> void:
 
 
 func _setup_mask_and_material() -> void:
-	_mask_image = Image.create(mask_resolution, mask_resolution, false, Image.FORMAT_L8)
-	_mask_image.fill(Color(0.0, 0.0, 0.0, 1.0))
+	# R = clean mask (0 dirty, 1 clean), G = thickened sloshed sludge, B = soap foam
+	_mask_image = Image.create(mask_resolution, mask_resolution, false, Image.FORMAT_RGBA8)
+	var init_g := clampf(initial_thickness, 0.0, 1.0)
+	_mask_image.fill(Color(0.0, init_g, 0.0, 1.0))
 	_mask_texture = ImageTexture.create_from_image(_mask_image)
 	_total_pixels = mask_resolution * mask_resolution
 
 	_shader_mat = ShaderMaterial.new()
-	_shader_mat.shader = preload("res://shaders/cleanable_surface.gdshader")
+	_shader_mat.shader = preload("res://shaders/cleanable_glass.gdshader") if is_glass else preload("res://shaders/cleanable_surface.gdshader")
 	_shader_mat.set_shader_parameter("mask_tex", _mask_texture)
 	_shader_mat.set_shader_parameter("clean_color", clean_color)
 	_shader_mat.set_shader_parameter("dirt_color", dirt_color)
 	_shader_mat.set_shader_parameter("grime_accent", grime_accent)
 	_shader_mat.set_shader_parameter("uv_scale", uv_scale)
+	_shader_mat.set_shader_parameter("surface_style", surface_style)
 	material_override = _shader_mat
 
 
@@ -116,6 +146,86 @@ func apply_spray(world_pos: Vector3, world_normal: Vector3, radius_uv: float, st
 		return
 
 	_paint_circle(uv, radius_uv, strength)
+
+
+func apply_bucket_slosh(world_pos: Vector3, world_normal: Vector3, radius_uv: float) -> void:
+	## Sloshes water onto the surface: partially rinses the upper impact area,
+	## while carrying dirt downward along gravity and thickening it as heavy sludge below!
+	if is_completed or _mdt == null:
+		return
+
+	var local_pos := to_local(world_pos)
+	var local_norm := (global_transform.basis.inverse() * world_normal).normalized()
+	var res := _world_point_to_uv_and_down(local_pos, local_norm)
+	var uv: Vector2 = res["uv"]
+	if uv.x < 0.0:
+		return
+	var down_uv: Vector2 = res["down_uv"]
+	_paint_slosh(uv, down_uv, radius_uv)
+
+
+func apply_soap_foam(world_pos: Vector3, world_normal: Vector3, radius_uv: float) -> void:
+	## Coats dirt/sludge with soapy foam so the pressure washer blasts it off ~2x faster.
+	if is_completed or _mdt == null:
+		return
+	var local_pos := to_local(world_pos)
+	var local_norm := (global_transform.basis.inverse() * world_normal).normalized()
+	var uv := _world_point_to_uv(local_pos, local_norm)
+	if uv.x < 0.0:
+		return
+	_paint_foam(uv, radius_uv)
+
+
+func _world_point_to_uv_and_down(local_pos: Vector3, local_norm: Vector3) -> Dictionary:
+	var best_dist := INF
+	var best_uv := Vector2(-1.0, -1.0)
+	var best_down := Vector2(0.0, 1.0)
+
+	var local_gravity := (global_transform.basis.inverse() * Vector3.DOWN).normalized()
+
+	for f in range(_tri_count):
+		var fn := _mdt.get_face_normal(f)
+		if fn.dot(local_norm) < 0.25:
+			continue
+
+		var i0 := _mdt.get_face_vertex(f, 0)
+		var i1 := _mdt.get_face_vertex(f, 1)
+		var i2 := _mdt.get_face_vertex(f, 2)
+		var v0 := _mdt.get_vertex(i0)
+		var v1 := _mdt.get_vertex(i1)
+		var v2 := _mdt.get_vertex(i2)
+
+		var b := _barycentric(local_pos, v0, v1, v2)
+		if b.x >= -0.05 and b.y >= -0.05 and b.z >= -0.05:
+			var proj := v0 * b.x + v1 * b.y + v2 * b.z
+			var d := local_pos.distance_squared_to(proj)
+			if d < best_dist:
+				best_dist = d
+				var uv0 := _mdt.get_vertex_uv(i0)
+				var uv1 := _mdt.get_vertex_uv(i1)
+				var uv2 := _mdt.get_vertex_uv(i2)
+				best_uv = uv0 * b.x + uv1 * b.y + uv2 * b.z
+
+				# Project local gravity onto the triangle plane to find downward UV direction
+				var g_tan := local_gravity - fn * local_gravity.dot(fn)
+				if g_tan.length_squared() > 0.01:
+					g_tan = g_tan.normalized()
+					var e1 := v1 - v0
+					var e2 := v2 - v0
+					var duv1 := uv1 - uv0
+					var duv2 := uv2 - uv0
+					var d00 := e1.dot(e1)
+					var d01 := e1.dot(e2)
+					var d11 := e2.dot(e2)
+					var denom := d00 * d11 - d01 * d01
+					if absf(denom) > 1e-6:
+						var s := (d11 * g_tan.dot(e1) - d01 * g_tan.dot(e2)) / denom
+						var t := (d00 * g_tan.dot(e2) - d01 * g_tan.dot(e1)) / denom
+						var g_uv := duv1 * s + duv2 * t
+						if g_uv.length_squared() > 1e-6:
+							best_down = g_uv.normalized()
+
+	return {"uv": best_uv, "down_uv": best_down}
 
 
 func _world_point_to_uv(local_pos: Vector3, local_norm: Vector3) -> Vector2:
@@ -188,14 +298,124 @@ func _paint_circle(uv: Vector2, radius_uv: float, strength: float) -> void:
 				continue
 
 			var falloff := 1.0 - sqrt(dist_sq) / float(r_px)
-			var cur := _mask_image.get_pixel(x, y).r
-			if cur >= 0.99:
+			var px := _mask_image.get_pixel(x, y)
+			var cur := px.r
+			var sludge := px.g
+			var foam := px.b
+			if cur >= 0.99 and sludge <= 0.01 and foam <= 0.01:
 				continue
-			var nxt := clampf(cur + falloff * strength, 0.0, 1.0)
-			if nxt > cur:
-				if cur < 0.85 and nxt >= 0.85:
+
+			var foam_boost := 1.0 + foam * 1.15
+			var eff_strength := strength * foam_boost
+			var new_sludge := sludge
+			var new_clean := cur
+			var new_foam := maxf(0.0, foam - falloff * 0.65)
+
+			if sludge > 0.02:
+				# Pressure washer strips thickened sloshed sludge first
+				new_sludge = maxf(0.0, sludge - falloff * eff_strength * 1.15)
+				new_clean = clampf(cur + falloff * eff_strength * 0.25, 0.0, 1.0)
+			else:
+				new_clean = clampf(cur + falloff * eff_strength, 0.0, 1.0)
+
+			if new_clean != cur or new_sludge != sludge or new_foam != foam:
+				if cur < 0.85 and new_clean >= 0.85:
 					_cleaned_count += 1
-				_mask_image.set_pixel(x, y, Color(nxt, nxt, nxt, 1.0))
+				_mask_image.set_pixel(x, y, Color(new_clean, new_sludge, new_foam, 1.0))
+				changed = true
+
+	if changed:
+		_dirty_tex = true
+
+
+func _paint_slosh(uv: Vector2, down_uv: Vector2, radius_uv: float) -> void:
+	var side_uv := Vector2(-down_uv.y, down_uv.x)
+	var cx := int(uv.x * float(mask_resolution))
+	var cy := int(uv.y * float(mask_resolution))
+	var r_px := maxi(2, int(ceilf(radius_uv * float(mask_resolution))))
+	var reach_px := int(ceilf(float(r_px) * 2.1))
+
+	var min_x := maxi(0, cx - reach_px)
+	var max_x := mini(mask_resolution - 1, cx + reach_px)
+	var min_y := maxi(0, cy - reach_px)
+	var max_y := mini(mask_resolution - 1, cy + reach_px)
+
+	var moved_dirt := 0.0
+	var changed := false
+	for y in range(min_y, max_y + 1):
+		for x in range(min_x, max_x + 1):
+			var delta := Vector2(float(x - cx), float(y - cy))
+			var along := delta.dot(down_uv) / float(r_px) # negative = above splash, positive = below
+			var across := absf(delta.dot(side_uv)) / float(r_px)
+			if across > 1.05 or along < -1.05 or along > 2.05:
+				continue
+
+			var px := _mask_image.get_pixel(x, y)
+			var cur := px.r
+			var sludge := px.g
+			var foam := px.b
+
+			# Streaky drip modulation
+			var drip := 0.72 + 0.28 * sin(float(x) * 0.85 + float(y) * 0.25)
+			if along < 0.15:
+				# Upper splash rinses grime downward slightly (leaves streaky damp marks)
+				var w := (1.0 - across) * (1.0 - absf(along + 0.45) / 0.75) * drip
+				if w <= 0.0:
+					continue
+				var rinse := clampf(w * 0.48, 0.0, 0.52)
+				var new_clean := clampf(cur + rinse, 0.0, 1.0)
+				var new_sludge := maxf(0.0, sludge - rinse * 0.4)
+				moved_dirt += maxf(0.0, new_clean - cur)
+				if cur < 0.85 and new_clean >= 0.85:
+					_cleaned_count += 1
+				_mask_image.set_pixel(x, y, Color(new_clean, new_sludge, maxf(0.0, foam - 0.3), 1.0))
+				changed = true
+			else:
+				# Lower run-off pools grime and thickens it into darker heavy sludge!
+				var band_t := (along - 0.15) / 1.90
+				var width_allow := lerpf(1.05, 0.65, band_t)
+				if across > width_allow:
+					continue
+				var pool_w := (1.0 - across / width_allow) * sin(clampf(band_t, 0.0, 1.0) * PI) * drip
+				if pool_w <= 0.02:
+					continue
+				var new_clean := clampf(cur - pool_w * 0.68, 0.0, 1.0)
+				var new_sludge := clampf(sludge + pool_w * 0.88, 0.0, 1.0)
+				if cur >= 0.85 and new_clean < 0.85:
+					_cleaned_count = maxi(0, _cleaned_count - 1)
+				_mask_image.set_pixel(x, y, Color(new_clean, new_sludge, maxf(0.0, foam - 0.25), 1.0))
+				changed = true
+
+	if changed:
+		_dirty_tex = true
+
+
+func _paint_foam(uv: Vector2, radius_uv: float) -> void:
+	var cx := int(uv.x * float(mask_resolution))
+	var cy := int(uv.y * float(mask_resolution))
+	var r_px := maxi(2, int(ceilf(radius_uv * float(mask_resolution))))
+	var r_sq := float(r_px * r_px)
+
+	var min_x := maxi(0, cx - r_px)
+	var max_x := mini(mask_resolution - 1, cx + r_px)
+	var min_y := maxi(0, cy - r_px)
+	var max_y := mini(mask_resolution - 1, cy + r_px)
+
+	var changed := false
+	for y in range(min_y, max_y + 1):
+		var dy := float(y - cy)
+		for x in range(min_x, max_x + 1):
+			var dx := float(x - cx)
+			var dist_sq := dx * dx + dy * dy
+			if dist_sq > r_sq:
+				continue
+			var falloff := 1.0 - sqrt(dist_sq) / float(r_px)
+			var px := _mask_image.get_pixel(x, y)
+			if px.r >= 0.98:
+				continue
+			var new_foam := clampf(px.b + falloff * 0.85, 0.0, 1.0)
+			if new_foam > px.b:
+				_mask_image.set_pixel(x, y, Color(px.r, px.g, new_foam, 1.0))
 				changed = true
 
 	if changed:
@@ -204,7 +424,7 @@ func _paint_circle(uv: Vector2, radius_uv: float, strength: float) -> void:
 
 func _complete_surface() -> void:
 	is_completed = true
-	_mask_image.fill(Color(1.0, 1.0, 1.0, 1.0))
+	_mask_image.fill(Color(1.0, 0.0, 0.0, 1.0))
 	_mask_texture.update(_mask_image)
 	_dirty_tex = false
 	_cleaned_count = _total_pixels
@@ -234,7 +454,7 @@ static func _build_atlas_box_mesh(size: Vector3) -> ArrayMesh:
 
 	var tw := 1.0 / 3.0
 	var th := 0.5
-	var pad := 0.01
+	var pad := 0.002
 
 	for f in faces:
 		var n: Vector3 = f[0]
@@ -254,12 +474,280 @@ static func _build_atlas_box_mesh(size: Vector3) -> ArrayMesh:
 		var uv2 := Vector2(tx + tw - pad, ty + pad)
 		var uv3 := Vector2(tx + pad, ty + pad)
 
+		# Godot 4 uses clockwise front-face winding when viewed from outside (+n).
 		st.set_normal(n); st.set_uv(uv0); st.add_vertex(p0)
-		st.set_normal(n); st.set_uv(uv1); st.add_vertex(p1)
 		st.set_normal(n); st.set_uv(uv2); st.add_vertex(p2)
+		st.set_normal(n); st.set_uv(uv1); st.add_vertex(p1)
 
 		st.set_normal(n); st.set_uv(uv0); st.add_vertex(p0)
-		st.set_normal(n); st.set_uv(uv2); st.add_vertex(p2)
 		st.set_normal(n); st.set_uv(uv3); st.add_vertex(p3)
+		st.set_normal(n); st.set_uv(uv2); st.add_vertex(p2)
+
+	return st.commit()
+
+
+static func _build_glass_pane_mesh(size: Vector3) -> ArrayMesh:
+	## Single-sided +Z pane covering the full UV mask so spraying from outside reaches 100%.
+	var hx := size.x * 0.5
+	var hy := size.y * 0.5
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	_emit_quad_cw(
+		st,
+		Vector3(-hx, -hy, 0.0),
+		Vector3(hx, -hy, 0.0),
+		Vector3(hx, hy, 0.0),
+		Vector3(-hx, hy, 0.0),
+		Vector2(0.002, 0.998),
+		Vector2(0.998, 0.998),
+		Vector2(0.998, 0.002),
+		Vector2(0.002, 0.002),
+		Vector3(0.0, 0.0, 1.0)
+	)
+	return st.commit()
+
+
+static func _emit_quad_cw(st: SurfaceTool, p0: Vector3, p1: Vector3, p2: Vector3, p3: Vector3, uv0: Vector2, uv1: Vector2, uv2: Vector2, uv3: Vector2, n: Vector3) -> void:
+	st.set_normal(n); st.set_uv(uv0); st.add_vertex(p0)
+	st.set_normal(n); st.set_uv(uv2); st.add_vertex(p2)
+	st.set_normal(n); st.set_uv(uv1); st.add_vertex(p1)
+
+	st.set_normal(n); st.set_uv(uv0); st.add_vertex(p0)
+	st.set_normal(n); st.set_uv(uv3); st.add_vertex(p3)
+	st.set_normal(n); st.set_uv(uv2); st.add_vertex(p2)
+
+
+static func _build_cylinder_mesh(r_top: float, r_bot: float, height: float, segs: int) -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var hy := height * 0.5
+	var n_segs := maxi(6, segs)
+
+	for i in range(n_segs):
+		var a0 := (float(i) / float(n_segs)) * TAU
+		var a1 := (float(i + 1) / float(n_segs)) * TAU
+		var c0 := cos(a0); var s0 := sin(a0)
+		var c1 := cos(a1); var s1 := sin(a1)
+
+		var b0 := Vector3(c0 * r_bot, -hy, s0 * r_bot)
+		var b1 := Vector3(c1 * r_bot, -hy, s1 * r_bot)
+		var u0 := Vector3(c0 * r_top, hy, s0 * r_top)
+		var u1 := Vector3(c1 * r_top, hy, s1 * r_top)
+
+		var slope_y := (r_bot - r_top) / maxf(0.001, height)
+		var n0 := Vector3(c0, slope_y, s0).normalized()
+		var n1 := Vector3(c1, slope_y, s1).normalized()
+
+		var tu0 := lerpf(0.01, 0.99, float(i) / float(n_segs))
+		var tu1 := lerpf(0.01, 0.99, float(i + 1) / float(n_segs))
+
+		st.set_normal(n0); st.set_uv(Vector2(tu0, 0.64)); st.add_vertex(b0)
+		st.set_normal(n1); st.set_uv(Vector2(tu1, 0.64)); st.add_vertex(b1)
+		st.set_normal(n1); st.set_uv(Vector2(tu1, 0.01)); st.add_vertex(u1)
+
+		st.set_normal(n0); st.set_uv(Vector2(tu0, 0.64)); st.add_vertex(b0)
+		st.set_normal(n1); st.set_uv(Vector2(tu1, 0.01)); st.add_vertex(u1)
+		st.set_normal(n0); st.set_uv(Vector2(tu0, 0.01)); st.add_vertex(u0)
+
+		if r_top > 0.001:
+			var tc := Vector2(0.25, 0.82)
+			var tp0 := tc + Vector2(c0, s0) * 0.16
+			var tp1 := tc + Vector2(c1, s1) * 0.16
+			st.set_normal(Vector3.UP); st.set_uv(tc); st.add_vertex(Vector3(0, hy, 0))
+			st.set_normal(Vector3.UP); st.set_uv(tp0); st.add_vertex(u0)
+			st.set_normal(Vector3.UP); st.set_uv(tp1); st.add_vertex(u1)
+
+		if r_bot > 0.001:
+			var bc := Vector2(0.75, 0.82)
+			var bp0 := bc + Vector2(c0, s0) * 0.16
+			var bp1 := bc + Vector2(c1, s1) * 0.16
+			st.set_normal(Vector3.DOWN); st.set_uv(bc); st.add_vertex(Vector3(0, -hy, 0))
+			st.set_normal(Vector3.DOWN); st.set_uv(bp1); st.add_vertex(b1)
+			st.set_normal(Vector3.DOWN); st.set_uv(bp0); st.add_vertex(b0)
+
+	return st.commit()
+
+
+static func _build_lathe_mesh(profile: PackedVector2Array, segs: int) -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var n_segs := maxi(8, segs)
+	var rings := profile.size()
+
+	for r in range(rings - 1):
+		var r0 := profile[r].x
+		var y0 := profile[r].y
+		var r1 := profile[r + 1].x
+		var y1 := profile[r + 1].y
+		var v0 := lerpf(0.98, 0.02, float(r) / float(rings - 1))
+		var v1 := lerpf(0.98, 0.02, float(r + 1) / float(rings - 1))
+
+		var dr := r1 - r0
+		var dy := y1 - y0
+		var seg_len := sqrt(dr * dr + dy * dy)
+		var nr := dy / maxf(0.0001, seg_len)
+		var ny := -dr / maxf(0.0001, seg_len)
+
+		for i in range(n_segs):
+			var a0 := (float(i) / float(n_segs)) * TAU
+			var a1 := (float(i + 1) / float(n_segs)) * TAU
+			var c0 := cos(a0); var s0 := sin(a0)
+			var c1 := cos(a1); var s1 := sin(a1)
+
+			var p00 := Vector3(c0 * r0, y0, s0 * r0)
+			var p10 := Vector3(c1 * r0, y0, s1 * r0)
+			var p01 := Vector3(c0 * r1, y1, s0 * r1)
+			var p11 := Vector3(c1 * r1, y1, s1 * r1)
+
+			var n0 := Vector3(c0 * nr, ny, s0 * nr).normalized()
+			var n1 := Vector3(c1 * nr, ny, s1 * nr).normalized()
+
+			var u0 := lerpf(0.01, 0.99, float(i) / float(n_segs))
+			var u1 := lerpf(0.01, 0.99, float(i + 1) / float(n_segs))
+
+			if r0 > 0.001 or r1 > 0.001:
+				if r0 <= 0.001:
+					st.set_normal(n0); st.set_uv(Vector2(u0, v0)); st.add_vertex(p00)
+					st.set_normal(n1); st.set_uv(Vector2(u1, v1)); st.add_vertex(p11)
+					st.set_normal(n0); st.set_uv(Vector2(u0, v1)); st.add_vertex(p01)
+				elif r1 <= 0.001:
+					st.set_normal(n0); st.set_uv(Vector2(u0, v0)); st.add_vertex(p00)
+					st.set_normal(n1); st.set_uv(Vector2(u1, v0)); st.add_vertex(p10)
+					st.set_normal(n0); st.set_uv(Vector2(u0, v1)); st.add_vertex(p01)
+				else:
+					st.set_normal(n0); st.set_uv(Vector2(u0, v0)); st.add_vertex(p00)
+					st.set_normal(n1); st.set_uv(Vector2(u1, v0)); st.add_vertex(p10)
+					st.set_normal(n1); st.set_uv(Vector2(u1, v1)); st.add_vertex(p11)
+
+					st.set_normal(n0); st.set_uv(Vector2(u0, v0)); st.add_vertex(p00)
+					st.set_normal(n1); st.set_uv(Vector2(u1, v1)); st.add_vertex(p11)
+					st.set_normal(n0); st.set_uv(Vector2(u0, v1)); st.add_vertex(p01)
+
+	return st.commit()
+
+
+static func _build_bevel_box_mesh(size: Vector3, bevel: float) -> ArrayMesh:
+	var b := minf(bevel, minf(size.x, minf(size.y, size.z)) * 0.28)
+	if b <= 0.001:
+		return _build_atlas_box_mesh(size)
+
+	var hx := size.x * 0.5
+	var hy := size.y * 0.5
+	var hz := size.z * 0.5
+	var ix := hx - b
+	var iy := hy - b
+	var iz := hz - b
+
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+
+	# 6 main inset faces in 3x2 atlas
+	var faces := [
+		[Vector3(0, 0, 1), Vector3(ix, 0, 0), Vector3(0, iy, 0), Vector3(0, 0, hz), 0, 0],
+		[Vector3(0, 0, -1), Vector3(-ix, 0, 0), Vector3(0, iy, 0), Vector3(0, 0, -hz), 1, 0],
+		[Vector3(1, 0, 0), Vector3(0, 0, -iz), Vector3(0, iy, 0), Vector3(hx, 0, 0), 2, 0],
+		[Vector3(-1, 0, 0), Vector3(0, 0, iz), Vector3(0, iy, 0), Vector3(-hx, 0, 0), 0, 1],
+		[Vector3(0, 1, 0), Vector3(ix, 0, 0), Vector3(0, 0, -iz), Vector3(0, hy, 0), 1, 1],
+		[Vector3(0, -1, 0), Vector3(ix, 0, 0), Vector3(0, 0, iz), Vector3(0, -hy, 0), 2, 1],
+	]
+
+	var tw := 1.0 / 3.0
+	var th := 0.5
+	var pad := 0.015
+
+	for f in faces:
+		var n: Vector3 = f[0]
+		var r: Vector3 = f[1]
+		var u: Vector3 = f[2]
+		var c: Vector3 = f[3]
+		var tx: float = float(f[4]) * tw
+		var ty: float = float(f[5]) * th
+		_emit_quad_cw(st, c - r - u, c + r - u, c + r + u, c - r + u,
+			Vector2(tx + pad, ty + th - pad), Vector2(tx + tw - pad, ty + th - pad),
+			Vector2(tx + tw - pad, ty + pad), Vector2(tx + pad, ty + pad), n)
+
+	# 12 chamfered edge strips + 8 corner triangles mapped to center-top tile border
+	var buv0 := Vector2(tw + 0.005, th - 0.005)
+	var buv1 := Vector2(tw * 2.0 - 0.005, th - 0.005)
+	var buv2 := Vector2(tw * 2.0 - 0.005, 0.005)
+	var buv3 := Vector2(tw + 0.005, 0.005)
+
+	# Top 4 edges
+	_emit_quad_cw(st, Vector3(-ix, iy, hz), Vector3(ix, iy, hz), Vector3(ix, hy, iz), Vector3(-ix, hy, iz), buv0, buv1, buv2, buv3, Vector3(0, 1, 1).normalized())
+	_emit_quad_cw(st, Vector3(ix, iy, -hz), Vector3(-ix, iy, -hz), Vector3(-ix, hy, -iz), Vector3(ix, hy, -iz), buv0, buv1, buv2, buv3, Vector3(0, 1, -1).normalized())
+	_emit_quad_cw(st, Vector3(hx, iy, iz), Vector3(hx, iy, -iz), Vector3(ix, hy, -iz), Vector3(ix, hy, iz), buv0, buv1, buv2, buv3, Vector3(1, 1, 0).normalized())
+	_emit_quad_cw(st, Vector3(-hx, iy, -iz), Vector3(-hx, iy, iz), Vector3(-ix, hy, iz), Vector3(-ix, hy, -iz), buv0, buv1, buv2, buv3, Vector3(-1, 1, 0).normalized())
+
+	# Bottom 4 edges
+	_emit_quad_cw(st, Vector3(-ix, -hy, iz), Vector3(ix, -hy, iz), Vector3(ix, -iy, hz), Vector3(-ix, -iy, hz), buv0, buv1, buv2, buv3, Vector3(0, -1, 1).normalized())
+	_emit_quad_cw(st, Vector3(ix, -hy, -iz), Vector3(-ix, -hy, -iz), Vector3(-ix, -iy, -hz), Vector3(ix, -iy, -hz), buv0, buv1, buv2, buv3, Vector3(0, -1, -1).normalized())
+	_emit_quad_cw(st, Vector3(ix, -hy, iz), Vector3(ix, -hy, -iz), Vector3(hx, -iy, -iz), Vector3(hx, -iy, iz), buv0, buv1, buv2, buv3, Vector3(1, -1, 0).normalized())
+	_emit_quad_cw(st, Vector3(-ix, -hy, -iz), Vector3(-ix, -hy, iz), Vector3(-hx, -iy, iz), Vector3(-hx, -iy, -iz), buv0, buv1, buv2, buv3, Vector3(-1, -1, 0).normalized())
+
+	# Vertical 4 edges
+	_emit_quad_cw(st, Vector3(ix, -iy, hz), Vector3(hx, -iy, iz), Vector3(hx, iy, iz), Vector3(ix, iy, hz), buv0, buv1, buv2, buv3, Vector3(1, 0, 1).normalized())
+	_emit_quad_cw(st, Vector3(hx, -iy, -iz), Vector3(ix, -iy, -hz), Vector3(ix, iy, -hz), Vector3(hx, iy, -iz), buv0, buv1, buv2, buv3, Vector3(1, 0, -1).normalized())
+	_emit_quad_cw(st, Vector3(-ix, -iy, -hz), Vector3(-hx, -iy, -iz), Vector3(-hx, iy, -iz), Vector3(-ix, iy, -hz), buv0, buv1, buv2, buv3, Vector3(-1, 0, -1).normalized())
+	_emit_quad_cw(st, Vector3(-hx, -iy, iz), Vector3(-ix, -iy, hz), Vector3(-ix, iy, hz), Vector3(-hx, iy, iz), buv0, buv1, buv2, buv3, Vector3(-1, 0, 1).normalized())
+
+	# 8 corner triangles
+	for sx in [-1.0, 1.0]:
+		for sy in [-1.0, 1.0]:
+			for sz in [-1.0, 1.0]:
+				var cn := Vector3(sx, sy, sz).normalized()
+				var vx := Vector3(sx * hx, sy * iy, sz * iz)
+				var vy := Vector3(sx * ix, sy * hy, sz * iz)
+				var vz := Vector3(sx * ix, sy * iy, sz * hz)
+				if sx * sy * sz > 0.0:
+					st.set_normal(cn); st.set_uv(buv0); st.add_vertex(vx)
+					st.set_normal(cn); st.set_uv(buv2); st.add_vertex(vz)
+					st.set_normal(cn); st.set_uv(buv1); st.add_vertex(vy)
+				else:
+					st.set_normal(cn); st.set_uv(buv0); st.add_vertex(vx)
+					st.set_normal(cn); st.set_uv(buv1); st.add_vertex(vy)
+					st.set_normal(cn); st.set_uv(buv2); st.add_vertex(vz)
+
+	return st.commit()
+
+
+static func _build_slats_mesh(size: Vector3, count: int, gap: float) -> ArrayMesh:
+	var n_slats := maxi(2, count)
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+
+	var split_z := size.z >= size.y
+	var total_span := size.z if split_z else size.y
+	var slat_span := (total_span - gap * float(n_slats - 1)) / float(n_slats)
+	slat_span = maxf(0.02, slat_span)
+
+	var band_h := 1.0 / float(n_slats)
+	var tw := 1.0 / 6.0
+
+	for s in range(n_slats):
+		var offset := -total_span * 0.5 + slat_span * 0.5 + float(s) * (slat_span + gap)
+		var c_off := Vector3(0, 0, offset) if split_z else Vector3(0, offset, 0)
+		var hx := size.x * 0.5
+		var hy := (size.y * 0.5) if split_z else (slat_span * 0.5)
+		var hz := (slat_span * 0.5) if split_z else (size.z * 0.5)
+
+		var faces := [
+			[Vector3(0, 0, 1), Vector3(hx, 0, 0), Vector3(0, hy, 0), c_off + Vector3(0, 0, hz), 0],
+			[Vector3(0, 0, -1), Vector3(-hx, 0, 0), Vector3(0, hy, 0), c_off + Vector3(0, 0, -hz), 1],
+			[Vector3(1, 0, 0), Vector3(0, 0, -hz), Vector3(0, hy, 0), c_off + Vector3(hx, 0, 0), 2],
+			[Vector3(-1, 0, 0), Vector3(0, 0, hz), Vector3(0, hy, 0), c_off + Vector3(-hx, 0, 0), 3],
+			[Vector3(0, 1, 0), Vector3(hx, 0, 0), Vector3(0, 0, -hz), c_off + Vector3(0, hy, 0), 4],
+			[Vector3(0, -1, 0), Vector3(hx, 0, 0), Vector3(0, 0, hz), c_off + Vector3(0, -hy, 0), 5],
+		]
+		var ty := float(s) * band_h
+		var pad := 0.002
+		for f in faces:
+			var n: Vector3 = f[0]
+			var r: Vector3 = f[1]
+			var u: Vector3 = f[2]
+			var c: Vector3 = f[3]
+			var tx: float = float(f[4]) * tw
+			_emit_quad_cw(st, c - r - u, c + r - u, c + r + u, c - r + u,
+				Vector2(tx + pad, ty + band_h - pad), Vector2(tx + tw - pad, ty + band_h - pad),
+				Vector2(tx + tw - pad, ty + pad), Vector2(tx + pad, ty + pad), n)
 
 	return st.commit()

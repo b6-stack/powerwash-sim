@@ -1,0 +1,666 @@
+class_name LevelGenerator
+extends Node3D
+
+## Builds high-density, articulated, multi-part cleanable environments for:
+##   - office_courtyard
+##   - city_alley
+##   - restaurant_exterior
+##   - backyard (procedural variant)
+## Supports both deterministic fixed seeds and randomized procedural options.
+
+const CLEANABLE_SCRIPT := preload("res://scripts/cleanable_surface.gd")
+
+const URN_PROFILE := [Vector2(0.19, 0.0), Vector2(0.21, 0.06), Vector2(0.31, 0.22), Vector2(0.33, 0.38), Vector2(0.27, 0.48), Vector2(0.34, 0.54), Vector2(0.30, 0.57), Vector2(0.22, 0.52)]
+const BUSH_PROFILE := [Vector2(0.01, 0.0), Vector2(0.26, 0.06), Vector2(0.39, 0.20), Vector2(0.41, 0.36), Vector2(0.32, 0.52), Vector2(0.16, 0.61), Vector2(0.01, 0.65)]
+const UMBRELLA_PROFILE := [Vector2(1.15, 0.0), Vector2(0.84, 0.17), Vector2(0.44, 0.33), Vector2(0.06, 0.43), Vector2(0.01, 0.45), Vector2(0.42, 0.31), Vector2(0.82, 0.15), Vector2(1.12, -0.01)]
+const FOUNTAIN_BASE := [Vector2(0.55, 0.0), Vector2(0.55, 0.12), Vector2(0.36, 0.22), Vector2(0.22, 0.48), Vector2(0.24, 0.72), Vector2(0.34, 0.80)]
+const FOUNTAIN_BOWL := [Vector2(0.24, 0.0), Vector2(0.75, 0.10), Vector2(0.92, 0.22), Vector2(0.88, 0.28), Vector2(0.80, 0.25), Vector2(0.42, 0.14), Vector2(0.01, 0.11)]
+const HEATER_DOME := [Vector2(0.48, 0.0), Vector2(0.38, 0.08), Vector2(0.20, 0.14), Vector2(0.02, 0.16), Vector2(0.20, 0.12), Vector2(0.46, -0.01)]
+const CONE_PROFILE := [Vector2(0.16, 0.0), Vector2(0.12, 0.22), Vector2(0.08, 0.44), Vector2(0.045, 0.64), Vector2(0.01, 0.66)]
+
+const BRICK := Color(0.74, 0.43, 0.34)
+const BRICK_DARK := Color(0.52, 0.32, 0.27)
+const CONCRETE := Color(0.74, 0.75, 0.76)
+const CONCRETE_DARK := Color(0.50, 0.52, 0.55)
+const STONE := Color(0.78, 0.76, 0.72)
+const STONE_LIGHT := Color(0.86, 0.84, 0.80)
+const WOOD := Color(0.76, 0.54, 0.32)
+const WOOD_DARK := Color(0.50, 0.34, 0.20)
+const METAL := Color(0.26, 0.29, 0.34)
+const METAL_LIGHT := Color(0.68, 0.72, 0.76)
+const GRATE := Color(0.46, 0.49, 0.52)
+const TERRACOTTA := Color(0.76, 0.40, 0.25)
+const FOLIAGE := Color(0.24, 0.56, 0.23)
+const SOIL := Color(0.36, 0.24, 0.16)
+const ORANGE_SAFE := Color(0.95, 0.42, 0.10)
+const GLASS_CLEAN := Color(0.78, 0.91, 0.98)
+const GLASS_DIRT := Color(0.35, 0.31, 0.24)
+const GLASS_GRIME := Color(0.22, 0.27, 0.19)
+const DIRT_STD := Color(0.26, 0.21, 0.15)
+const GRIME_STD := Color(0.15, 0.20, 0.11)
+
+var _rng := RandomNumberGenerator.new()
+var _init_thickness: float = 0.0
+var _density: float = 1.0
+var _dirt_mult: float = 1.0
+var _part_idx: int = 0
+var _occupied: Array[Rect2] = []
+
+
+func generate(theme: String, seed_val: int, density: float, dirt_level: float, player_node: Node3D) -> void:
+	for child in get_children():
+		child.queue_free()
+	_rng.seed = seed_val
+	_density = clampf(density, 0.5, 1.6)
+	_dirt_mult = clampf(dirt_level, 0.5, 1.6)
+	_init_thickness = clampf((_dirt_mult - 0.7) * 0.55, 0.0, 0.65)
+	_part_idx = 0
+	_occupied.clear()
+
+	# Ground collider
+	var ground := StaticBody3D.new()
+	ground.name = "GroundCollider"
+	var col := CollisionShape3D.new()
+	col.shape = WorldBoundaryShape3D.new()
+	ground.add_child(col)
+	add_child(ground)
+
+	match theme:
+		"office_courtyard":
+			_build_office_courtyard(player_node)
+		"city_alley":
+			_build_city_alley(player_node)
+		"restaurant_exterior":
+			_build_restaurant_exterior(player_node)
+		_:
+			_build_procedural_backyard(player_node)
+
+
+func _reserve(cx: float, cz: float, hw: float, hd: float) -> bool:
+	var r := Rect2(cx - hw, cz - hd, hw * 2.0, hd * 2.0)
+	for o in _occupied:
+		if o.intersects(r):
+			return false
+	_occupied.append(r)
+	return true
+
+
+func _add_part(
+	parent: Node3D,
+	title: String,
+	pos: Vector3,
+	size: Vector3 = Vector3.ZERO,
+	clean_col: Color = STONE,
+	style: int = 0,
+	shape: int = 3,
+	res: int = 56,
+	bevel: float = 0.02,
+	slats: int = 4,
+	slat_gap: float = 0.02,
+	cyl: Array = [],
+	lathe: Array = [],
+	is_glass: bool = false,
+	rot_deg: Vector3 = Vector3.ZERO,
+	uv_scale: float = 1.0,
+	custom_mesh: Mesh = null
+) -> MeshInstance3D:
+	_part_idx += 1
+	var node := MeshInstance3D.new()
+	node.name = "%s_%d" % [title.replace(" ", ""), _part_idx]
+	node.set_script(CLEANABLE_SCRIPT)
+	node.set("surface_title", title)
+	node.set("mask_resolution", res)
+	node.set("clean_color", clean_col)
+	node.set("dirt_color", GLASS_DIRT if is_glass else DIRT_STD)
+	node.set("grime_accent", GLASS_GRIME if is_glass else GRIME_STD)
+	node.set("uv_scale", uv_scale)
+	node.set("surface_style", style)
+	node.set("is_glass", is_glass)
+	node.set("initial_thickness", _init_thickness * (0.4 if is_glass else 1.0))
+	if custom_mesh != null:
+		node.mesh = custom_mesh
+	else:
+		node.set("mesh_shape", shape)
+		node.set("box_size", size)
+		node.set("bevel_size", bevel)
+		node.set("slat_count", slats)
+		node.set("slat_gap", slat_gap)
+		if cyl.size() == 4:
+			node.set("cyl_top_radius", cyl[0])
+			node.set("cyl_bottom_radius", cyl[1])
+			node.set("cyl_height", cyl[2])
+			node.set("cyl_segments", cyl[3])
+		if lathe.size() == 2:
+			node.set("lathe_profile", PackedVector2Array(lathe[0]))
+			node.set("cyl_segments", lathe[1])
+	if is_glass:
+		node.set("completion_threshold", 0.92)
+	node.position = pos
+	node.rotation_degrees = rot_deg
+	parent.add_child(node)
+	return node
+
+
+func _add_decor_box(parent: Node3D, pos: Vector3, size: Vector3, col: Color, rough: float = 0.7, metal: float = 0.0, emission: Color = Color.BLACK, emit_energy: float = 0.0) -> void:
+	var m := MeshInstance3D.new()
+	var bm := BoxMesh.new()
+	bm.size = size
+	m.mesh = bm
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = col
+	mat.roughness = rough
+	mat.metallic = metal
+	if emit_energy > 0.0:
+		mat.emission_enabled = true
+		mat.emission = emission
+		mat.emission_energy_multiplier = emit_energy
+	m.material_override = mat
+	m.position = pos
+	parent.add_child(m)
+
+
+func _add_decor_cyl(parent: Node3D, pos: Vector3, rt: float, rb: float, h: float, col: Color, rough: float = 0.5, metal: float = 0.0, emission: Color = Color.BLACK, emit_energy: float = 0.0, alpha: float = 1.0) -> void:
+	var m := MeshInstance3D.new()
+	var cm := CylinderMesh.new()
+	cm.top_radius = rt
+	cm.bottom_radius = rb
+	cm.height = h
+	cm.radial_segments = 14
+	m.mesh = cm
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = Color(col.r, col.g, col.b, alpha)
+	if alpha < 0.99:
+		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.roughness = rough
+	mat.metallic = metal
+	if emit_energy > 0.0:
+		mat.emission_enabled = true
+		mat.emission = emission
+		mat.emission_energy_multiplier = emit_energy
+	m.material_override = mat
+	m.position = pos
+	parent.add_child(m)
+
+
+func _add_omni(parent: Node3D, pos: Vector3, col: Color, energy: float, rng_m: float) -> void:
+	var l := OmniLight3D.new()
+	l.position = pos
+	l.light_color = col
+	l.light_energy = energy
+	l.omni_range = rng_m
+	l.shadow_enabled = false
+	parent.add_child(l)
+
+
+# ─── Shared Articulated Props ─────────────────────────────────────────────────
+
+func _spawn_safety_cone(parent: Node3D, pos: Vector3) -> void:
+	var grp := Node3D.new()
+	grp.position = pos
+	parent.add_child(grp)
+	_add_part(grp, "Cone Base", Vector3(0, 0.025, 0), Vector3(0.36, 0.04, 0.36), Color(0.16, 0.16, 0.18), 4, 3, 32, 0.008)
+	_add_part(grp, "Safety Cone", Vector3(0, 0.045, 0), Vector3.ZERO, ORANGE_SAFE, 5, 5, 36, 0.0, 4, 0.02, [], [CONE_PROFILE, 12])
+	_add_part(grp, "Cone Collar", Vector3(0, 0.44, 0), Vector3.ZERO, Color(0.95, 0.96, 0.98), 0, 2, 28, 0.0, 4, 0.02, [0.072, 0.095, 0.10, 12])
+
+
+func _spawn_barricade(parent: Node3D, pos: Vector3, yaw: float = 0.0) -> void:
+	var grp := Node3D.new()
+	grp.position = pos
+	grp.rotation_degrees.y = yaw
+	parent.add_child(grp)
+	for sx in [-0.72, 0.72]:
+		_add_part(grp, "Barricade Leg", Vector3(sx, 0.45, 0.16), Vector3(0.06, 0.92, 0.06), METAL_LIGHT, 5, 3, 28, 0.008, 4, 0.02, [], [], false, Vector3(-16, 0, 0))
+		_add_part(grp, "Barricade Leg", Vector3(sx, 0.45, -0.16), Vector3(0.06, 0.92, 0.06), METAL_LIGHT, 5, 3, 28, 0.008, 4, 0.02, [], [], false, Vector3(16, 0, 0))
+	_add_part(grp, "Barricade Rail Top", Vector3(0, 0.78, 0), Vector3(1.68, 0.18, 0.06), ORANGE_SAFE, 0, 3, 48, 0.01)
+	_add_part(grp, "Barricade Rail Low", Vector3(0, 0.46, 0), Vector3(1.68, 0.16, 0.06), Color(0.94, 0.94, 0.92), 0, 3, 48, 0.01)
+
+
+func _spawn_bollard(parent: Node3D, pos: Vector3, col: Color = METAL) -> void:
+	var grp := Node3D.new()
+	grp.position = pos
+	parent.add_child(grp)
+	_add_part(grp, "Bollard Base", Vector3(0, 0.03, 0), Vector3.ZERO, CONCRETE_DARK, 4, 2, 28, 0.0, 4, 0.02, [0.14, 0.16, 0.05, 12])
+	_add_part(grp, "Bollard Post", Vector3(0, 0.48, 0), Vector3.ZERO, col, 5, 2, 36, 0.0, 4, 0.02, [0.085, 0.09, 0.86, 12])
+	_add_part(grp, "Bollard Cap", Vector3(0, 0.93, 0), Vector3.ZERO, Color(0.92, 0.78, 0.24), 5, 2, 28, 0.0, 4, 0.02, [0.072, 0.088, 0.07, 12])
+
+
+func _spawn_lamp_post(parent: Node3D, pos: Vector3) -> void:
+	var grp := Node3D.new()
+	grp.position = pos
+	parent.add_child(grp)
+	_add_part(grp, "Lamp Pedestal", Vector3(0, 0.24, 0), Vector3.ZERO, METAL, 5, 2, 36, 0.0, 4, 0.02, [0.14, 0.22, 0.47, 12])
+	_add_part(grp, "Lamp Pole", Vector3(0, 1.85, 0), Vector3.ZERO, METAL, 5, 2, 40, 0.0, 4, 0.02, [0.045, 0.068, 2.8, 12])
+	_add_part(grp, "Lamp Hood", Vector3(0, 3.44, 0), Vector3.ZERO, METAL, 5, 2, 36, 0.0, 4, 0.02, [0.04, 0.28, 0.16, 12])
+	_add_decor_cyl(grp, Vector3(0, 3.24, 0), 0.16, 0.12, 0.26, Color(1.0, 0.92, 0.72), 0.2, 0.0, Color(1.0, 0.84, 0.54), 1.6)
+	_add_omni(grp, Vector3(0, 3.0, 0), Color(1.0, 0.86, 0.62), 1.4, 7.0)
+
+
+func _spawn_cafe_set(parent: Node3D, pos: Vector3, umbrella_col: Color, with_umbrella: bool = true) -> void:
+	var grp := Node3D.new()
+	grp.position = pos
+	parent.add_child(grp)
+	_add_part(grp, "Cafe Table Base", Vector3(0, 0.04, 0), Vector3.ZERO, METAL, 5, 2, 36, 0.0, 4, 0.02, [0.22, 0.30, 0.07, 14])
+	_add_part(grp, "Cafe Table Post", Vector3(0, 0.38, 0), Vector3.ZERO, METAL, 5, 2, 32, 0.0, 4, 0.02, [0.045, 0.055, 0.65, 10])
+	_add_part(grp, "Cafe Tabletop", Vector3(0, 0.73, 0), Vector3.ZERO, WOOD, 3, 2, 64, 0.0, 4, 0.02, [0.58, 0.58, 0.06, 16])
+	if with_umbrella:
+		_add_part(grp, "Umbrella Pole", Vector3(0, 1.42, 0), Vector3.ZERO, WOOD_DARK, 3, 2, 32, 0.0, 4, 0.02, [0.028, 0.028, 1.80, 10])
+		_add_part(grp, "Umbrella Canopy", Vector3(0, 2.02, 0), Vector3.ZERO, umbrella_col, 0, 5, 72, 0.0, 4, 0.02, [], [UMBRELLA_PROFILE, 8])
+
+	for i in range(2):
+		var side := -1.0 if i == 0 else 1.0
+		var cg := Node3D.new()
+		cg.position = Vector3(side * 0.84, 0, 0)
+		cg.rotation_degrees.y = 0.0 if i == 0 else 180.0
+		grp.add_child(cg)
+		_add_part(cg, "Chair Seat", Vector3(0, 0.45, 0), Vector3(0.46, 0.05, 0.46), WOOD, 3, 4, 44, 0.01, 4, 0.02)
+		_add_part(cg, "Chair Back", Vector3(-0.20, 0.76, 0), Vector3(0.05, 0.40, 0.42), WOOD, 3, 4, 44, 0.01, 3, 0.025)
+		for lx in [-0.18, 0.18]:
+			for lz in [-0.18, 0.18]:
+				var h := 0.96 if lx < 0.0 else 0.44
+				_add_part(cg, "Chair Leg", Vector3(lx, h * 0.5 + 0.005, lz), Vector3.ZERO, METAL, 5, 2, 24, 0.0, 4, 0.02, [0.02, 0.016, h, 8])
+
+
+func _spawn_urn_planter(parent: Node3D, pos: Vector3, bush_col: Color = FOLIAGE) -> void:
+	var grp := Node3D.new()
+	grp.position = pos
+	parent.add_child(grp)
+	_add_part(grp, "Planter Plinth", Vector3(0, 0.12, 0), Vector3(0.68, 0.23, 0.68), STONE, 4, 3, 44, 0.02)
+	_add_part(grp, "Terracotta Urn", Vector3(0, 0.24, 0), Vector3.ZERO, TERRACOTTA, 4, 5, 52, 0.0, 4, 0.02, [], [URN_PROFILE, 14])
+	_add_part(grp, "Topiary Shrub", Vector3(0, 0.76, 0), Vector3.ZERO, bush_col, 6, 5, 48, 0.0, 4, 0.02, [], [BUSH_PROFILE, 12])
+
+
+func _spawn_bench(parent: Node3D, pos: Vector3, yaw: float = 0.0) -> void:
+	var grp := Node3D.new()
+	grp.position = pos
+	grp.rotation_degrees.y = yaw
+	parent.add_child(grp)
+	_add_part(grp, "Bench Seat", Vector3(0, 0.44, 0.02), Vector3(1.90, 0.06, 0.52), WOOD, 3, 4, 64, 0.01, 4, 0.022)
+	_add_part(grp, "Bench Back", Vector3(0, 0.76, -0.25), Vector3(1.90, 0.44, 0.06), WOOD, 3, 4, 64, 0.01, 3, 0.028)
+	for sx in [-0.98, 0.98]:
+		_add_part(grp, "Bench Arm", Vector3(sx, 0.63, 0), Vector3(0.10, 0.06, 0.58), WOOD, 3, 3, 36, 0.014)
+		_add_part(grp, "Bench Leg F", Vector3(sx, 0.30, 0.22), Vector3.ZERO, METAL, 5, 2, 28, 0.0, 4, 0.02, [0.028, 0.022, 0.59, 10])
+		_add_part(grp, "Bench Post B", Vector3(sx, 0.50, -0.25), Vector3.ZERO, METAL, 5, 2, 28, 0.0, 4, 0.02, [0.028, 0.022, 0.99, 10])
+
+
+func _spawn_trash_bin(parent: Node3D, pos: Vector3, col: Color = METAL) -> void:
+	var grp := Node3D.new()
+	grp.position = pos
+	parent.add_child(grp)
+	_add_part(grp, "Bin Base", Vector3(0, 0.03, 0), Vector3(0.56, 0.05, 0.56), CONCRETE_DARK, 4, 3, 32, 0.01)
+	_add_part(grp, "Bin Body", Vector3(0, 0.46, 0), Vector3(0.50, 0.80, 0.50), col, 5, 3, 48, 0.025)
+	_add_part(grp, "Bin Hood", Vector3(0, 0.96, 0), Vector3(0.54, 0.22, 0.54), col.darkened(0.15), 5, 3, 40, 0.03)
+
+
+func _spawn_drain_strip(parent: Node3D, pos: Vector3, length: float, segs: int, along_z: bool = false) -> void:
+	var seg_len := length / float(segs)
+	for i in range(segs):
+		var offset := -length * 0.5 + seg_len * (float(i) + 0.5)
+		var p := pos + (Vector3(0, 0, offset) if along_z else Vector3(offset, 0, 0))
+		var sz := Vector3(0.32, 0.03, seg_len - 0.03) if along_z else Vector3(seg_len - 0.03, 0.03, 0.32)
+		_add_part(parent, "Drain Grate", p, sz, GRATE, 8, 3, 48, 0.005, 4, 0.02, [], [], false, Vector3.ZERO, 1.8)
+
+
+func _spawn_downspout(parent: Node3D, x: float, z_wall: float, height: float) -> void:
+	_add_part(parent, "Collector Box", Vector3(x, height - 0.14, z_wall + 0.28), Vector3(0.20, 0.18, 0.20), METAL_LIGHT, 5, 3, 32, 0.015)
+	_add_part(parent, "Downspout Elbow", Vector3(x, height - 0.28, z_wall + 0.16), Vector3(0.11, 0.11, 0.36), METAL_LIGHT, 5, 3, 32, 0.012)
+	_add_part(parent, "Downspout Pipe", Vector3(x, height * 0.5 - 0.10, z_wall + 0.08), Vector3.ZERO, METAL_LIGHT, 5, 2, 48, 0.0, 4, 0.02, [0.052, 0.052, height - 0.42, 12])
+	_add_part(parent, "Pipe Strap", Vector3(x, height * 0.65, z_wall + 0.06), Vector3(0.16, 0.06, 0.14), METAL, 5, 3, 24, 0.008)
+	_add_part(parent, "Splash Block", Vector3(x, 0.04, z_wall + 0.42), Vector3(0.34, 0.07, 0.60), STONE, 4, 3, 36, 0.015)
+
+
+# ─── Theme 1: Office Courtyard Plaza ──────────────────────────────────────────
+
+func _build_office_courtyard(player_node: Node3D) -> void:
+	var floor_pm := PlaneMesh.new()
+	floor_pm.size = Vector2(15, 13)
+	_add_part(self, "Plaza Tiles", Vector3(0, 0, 2.5), Vector3.ZERO, Color(0.76, 0.78, 0.80), 1, 0, 144, 0.0, 4, 0.02, [], [], false, Vector3.ZERO, 1.5, floor_pm)
+
+	# Modern concrete + glass office facade at z = -4.0
+	var fz := -4.0
+	var accent_col := Color(0.20, 0.34, 0.48).lerp(Color(0.24, 0.42, 0.38), _rng.randf())
+	_add_part(self, "Office Column L", Vector3(-6.4, 2.2, fz), Vector3(2.2, 4.4, 0.55), CONCRETE, 4, 3, 80, 0.03)
+	_add_part(self, "Office Column MidL", Vector3(-2.6, 2.2, fz), Vector3(0.9, 4.4, 0.55), CONCRETE, 4, 3, 64, 0.03)
+	_add_part(self, "Office Column MidR", Vector3(2.6, 2.2, fz), Vector3(0.9, 4.4, 0.55), CONCRETE, 4, 3, 64, 0.03)
+	_add_part(self, "Office Column R", Vector3(6.4, 2.2, fz), Vector3(2.2, 4.4, 0.55), CONCRETE, 4, 3, 80, 0.03)
+	_add_part(self, "Office Header", Vector3(0, 3.85, fz + 0.05), Vector3(15.2, 1.15, 0.65), CONCRETE_DARK, 4, 3, 96, 0.03)
+	_add_part(self, "Office Canopy", Vector3(0, 3.22, fz + 0.95), Vector3(6.2, 0.16, 1.85), METAL, 5, 3, 80, 0.02)
+	_add_part(self, "Office Gutter", Vector3(0, 3.24, fz + 1.86), Vector3(6.3, 0.12, 0.14), METAL_LIGHT, 5, 3, 56, 0.015)
+
+	# Grimy Glass Curtain Walls & Entry Doors
+	_add_part(self, "Lobby Glass Door L", Vector3(-1.05, 1.55, fz + 0.10), Vector3(2.0, 3.0, 0.02), GLASS_CLEAN, 0, 1, 96, 0.0, 4, 0.02, [], [], true)
+	_add_part(self, "Lobby Glass Door R", Vector3(1.05, 1.55, fz + 0.04), Vector3(2.0, 3.0, 0.02), GLASS_CLEAN, 0, 1, 96, 0.0, 4, 0.02, [], [], true)
+	_add_part(self, "Office Glass Wing L", Vector3(-4.2, 1.65, fz + 0.04), Vector3(2.3, 3.1, 0.02), GLASS_CLEAN, 0, 1, 80, 0.0, 4, 0.02, [], [], true)
+	_add_part(self, "Office Glass Wing R", Vector3(4.2, 1.65, fz + 0.04), Vector3(2.3, 3.1, 0.02), GLASS_CLEAN, 0, 1, 80, 0.0, 4, 0.02, [], [], true)
+	_add_part(self, "Door Mullion Center", Vector3(0, 1.55, fz + 0.12), Vector3(0.10, 3.1, 0.14), METAL, 5, 3, 32, 0.01)
+	_add_part(self, "Door Handle L", Vector3(-0.18, 1.15, fz + 0.18), Vector3(0.05, 0.55, 0.08), METAL_LIGHT, 5, 3, 24, 0.008)
+	_add_part(self, "Door Handle R", Vector3(0.18, 1.15, fz + 0.18), Vector3(0.05, 0.55, 0.08), METAL_LIGHT, 5, 3, 24, 0.008)
+
+	# Visible Warm Corporate Lobby Interior
+	var lob := Node3D.new()
+	lob.name = "OfficeLobby"
+	add_child(lob)
+	_add_decor_box(lob, Vector3(0, 0.02, -6.2), Vector3(12.6, 0.04, 4.4), Color(0.84, 0.82, 0.78), 0.25)
+	_add_decor_box(lob, Vector3(0, 2.0, -8.3), Vector3(12.6, 4.0, 0.2), Color(0.88, 0.86, 0.82), 0.85)
+	_add_decor_box(lob, Vector3(0, 3.7, -6.2), Vector3(12.6, 0.2, 4.4), Color(0.95, 0.94, 0.92), 0.9)
+	_add_decor_box(lob, Vector3(0, 0.55, -6.6), Vector3(3.4, 1.05, 0.85), Color(0.54, 0.36, 0.22), 0.35)
+	_add_decor_box(lob, Vector3(0, 1.10, -6.6), Vector3(3.55, 0.08, 0.95), Color(0.92, 0.90, 0.86), 0.2)
+	_add_decor_box(lob, Vector3(0, 2.35, -8.15), Vector3(3.2, 0.75, 0.08), accent_col, 0.3, 0.4, accent_col, 0.6)
+	_add_decor_box(lob, Vector3(-4.0, 0.42, -6.4), Vector3(2.2, 0.55, 0.9), accent_col, 0.85)
+	_add_decor_box(lob, Vector3(4.0, 0.42, -6.4), Vector3(2.2, 0.55, 0.9), accent_col, 0.85)
+	_add_omni(lob, Vector3(0, 2.9, -5.8), Color(1.0, 0.90, 0.74), 2.8, 10.5)
+	_add_omni(lob, Vector3(-3.8, 2.8, -5.8), Color(1.0, 0.88, 0.70), 1.8, 7.5)
+	_add_omni(lob, Vector3(3.8, 2.8, -5.8), Color(1.0, 0.88, 0.70), 1.8, 7.5)
+
+	_spawn_downspout(self, -5.4, fz + 0.25, 3.25)
+	_spawn_downspout(self, 5.4, fz + 0.25, 3.25)
+	_spawn_drain_strip(self, Vector3(0, 0.025, fz + 1.15), 5.6, 4, false)
+
+	# Perimeter Enclosed Courtyard Walls
+	for sx in [-7.4, 7.4]:
+		_add_part(self, "Courtyard Wall", Vector3(sx, 1.35, 2.5), Vector3(0.42, 2.7, 13.4), CONCRETE, 4, 3, 96, 0.03)
+		_add_part(self, "Wall Coping", Vector3(sx, 2.76, 2.5), Vector3(0.54, 0.12, 13.5), STONE_LIGHT, 4, 3, 64, 0.025)
+	_add_part(self, "South Wall", Vector3(0, 1.35, 9.0), Vector3(15.2, 2.7, 0.42), CONCRETE, 4, 3, 112, 0.03)
+	_add_part(self, "South Coping", Vector3(0, 2.76, 9.0), Vector3(15.3, 0.12, 0.54), STONE_LIGHT, 4, 3, 80, 0.025)
+
+	# Central Tiered Fountain
+	var fnt := Node3D.new()
+	fnt.position = Vector3(0, 0, 1.6)
+	add_child(fnt)
+	_reserve(0, 1.6, 1.8, 1.8)
+	_add_part(fnt, "Fountain Base Curb", Vector3(0, 0.22, 0), Vector3.ZERO, STONE, 4, 2, 72, 0.0, 4, 0.02, [1.55, 1.62, 0.43, 12])
+	_add_part(fnt, "Fountain Pedestal", Vector3(0, 0.40, 0), Vector3.ZERO, STONE_LIGHT, 4, 5, 56, 0.0, 4, 0.02, [], [FOUNTAIN_BASE, 14])
+	_add_part(fnt, "Fountain Basin", Vector3(0, 1.15, 0), Vector3.ZERO, STONE_LIGHT, 4, 5, 64, 0.0, 4, 0.02, [], [FOUNTAIN_BOWL, 16])
+	_add_decor_cyl(fnt, Vector3(0, 0.44, 0), 1.38, 1.38, 0.03, Color(0.28, 0.72, 0.88), 0.06, 0.0, Color.BLACK, 0.0, 0.76)
+
+	# Articulated Bike Rack (West side)
+	var br := Node3D.new()
+	br.position = Vector3(-5.0, 0, 1.6)
+	add_child(br)
+	_reserve(-5.0, 1.6, 0.8, 1.8)
+	_add_part(br, "Bike Rack Rail", Vector3(0, 0.03, 0), Vector3(0.55, 0.05, 2.8), METAL, 5, 3, 40, 0.01)
+	for i in range(4):
+		var bz := -1.05 + float(i) * 0.70
+		_add_part(br, "Bike Loop L", Vector3(-0.22, 0.38, bz), Vector3.ZERO, METAL_LIGHT, 5, 2, 24, 0.0, 4, 0.02, [0.026, 0.026, 0.72, 8])
+		_add_part(br, "Bike Loop R", Vector3(0.22, 0.38, bz), Vector3.ZERO, METAL_LIGHT, 5, 2, 24, 0.0, 4, 0.02, [0.026, 0.026, 0.72, 8])
+		_add_part(br, "Bike Loop Top", Vector3(0, 0.74, bz), Vector3(0.50, 0.052, 0.052), METAL_LIGHT, 5, 3, 24, 0.01)
+
+	# Fixed bollards + lamp posts
+	for bx in [-3.2, -1.6, 1.6, 3.2]:
+		_spawn_bollard(self, Vector3(bx, 0, -1.5))
+	_spawn_lamp_post(self, Vector3(-5.9, 0, -1.6))
+	_spawn_lamp_post(self, Vector3(5.9, 0, -1.6))
+	_spawn_urn_planter(self, Vector3(-3.8, 0, -2.5))
+	_spawn_urn_planter(self, Vector3(3.8, 0, -2.5))
+	_spawn_trash_bin(self, Vector3(-5.9, 0, 5.8), accent_col)
+	_spawn_trash_bin(self, Vector3(-5.1, 0, 5.8), Color(0.24, 0.52, 0.34))
+	_spawn_bench(self, Vector3(-4.2, 0, 4.2), 90)
+	_spawn_bench(self, Vector3(4.2, 0, 4.2), -90)
+
+	# Procedural / Density-scaled Cafe Sets & Extra Planters
+	var num_cafes := maxi(1, int(round(2.5 * _density)))
+	var cafe_spots := [Vector3(-3.6, 0, 0.8), Vector3(3.6, 0, 0.8), Vector3(4.4, 0, 6.2), Vector3(-3.2, 0, 6.6)]
+	for i in range(mini(num_cafes, cafe_spots.size())):
+		var spot: Vector3 = cafe_spots[i] + Vector3(_rng.randf_range(-0.35, 0.35), 0, _rng.randf_range(-0.35, 0.35))
+		if _reserve(spot.x, spot.z, 1.15, 0.9):
+			_spawn_cafe_set(self, spot, accent_col.lightened(0.25), true)
+
+	var extra_planters := int(round(3.0 * _density))
+	for _i in range(extra_planters):
+		var px := _rng.randf_range(-6.0, 6.0)
+		var pz := _rng.randf_range(-0.8, 7.2)
+		if _reserve(px, pz, 0.65, 0.65):
+			_spawn_urn_planter(self, Vector3(px, 0, pz))
+
+	if player_node:
+		player_node.position = Vector3(0.0, 0.95, 6.2)
+		player_node.rotation.y = 0.0
+
+
+# ─── Theme 2: Enclosed City Service Alley (Cones & Barricades!) ───────────────
+
+func _build_city_alley(player_node: Node3D) -> void:
+	var floor_pm := PlaneMesh.new()
+	floor_pm.size = Vector2(9.0, 16.0)
+	_add_part(self, "Alley Asphalt", Vector3(0, 0, 1.0), Vector3.ZERO, Color(0.42, 0.43, 0.45), 4, 0, 144, 0.0, 4, 0.02, [], [], false, Vector3.ZERO, 1.8, floor_pm)
+	_spawn_drain_strip(self, Vector3(0, 0.025, 0.5), 11.0, 6, true)
+
+	# Tall Brick Alley Walls flanking both sides
+	for side_i in range(2):
+		var sx := -4.4 if side_i == 0 else 4.4
+		var face_in := 1.0 if side_i == 0 else -1.0
+		_add_part(self, "Alley Brick Wall N", Vector3(sx, 2.1, -3.0), Vector3(0.45, 4.2, 8.2), BRICK if side_i == 0 else BRICK_DARK, 2, 3, 128, 0.02)
+		_add_part(self, "Alley Brick Wall S", Vector3(sx, 2.1, 5.0), Vector3(0.45, 4.2, 8.2), BRICK if side_i == 0 else BRICK_DARK, 2, 3, 128, 0.02)
+		_add_part(self, "Alley Coping", Vector3(sx, 4.26, 1.0), Vector3(0.58, 0.14, 16.4), CONCRETE, 4, 3, 80, 0.025)
+		_spawn_downspout(self, sx + face_in * 0.25, -4.6, 4.0)
+		_spawn_downspout(self, sx + face_in * 0.25, 5.6, 4.0)
+
+		# Wall-mounted AC Condenser Units with steel brackets!
+		for az in [-1.8, 3.2]:
+			var ac := Node3D.new()
+			ac.position = Vector3(sx + face_in * 0.52, 2.15, az)
+			add_child(ac)
+			_add_part(ac, "AC Unit Body", Vector3(0, 0, 0), Vector3(0.52, 0.68, 0.92), Color(0.76, 0.78, 0.80), 5, 3, 48, 0.02)
+			_add_part(ac, "AC Fan Grille", Vector3(face_in * 0.27, 0.02, 0), Vector3.ZERO, METAL, 8, 2, 40, 0.0, 4, 0.02, [0.24, 0.24, 0.04, 14], [], false, Vector3(0, 0, 90))
+			_add_part(ac, "AC Bracket L", Vector3(-face_in * 0.10, -0.38, -0.32), Vector3(0.48, 0.08, 0.08), METAL, 5, 3, 24, 0.01)
+			_add_part(ac, "AC Bracket R", Vector3(-face_in * 0.10, -0.38, 0.32), Vector3(0.48, 0.08, 0.08), METAL, 5, 3, 24, 0.01)
+
+		# Utility Metal Doors
+		var dz := 0.8 if side_i == 0 else -3.6
+		_add_part(self, "Utility Door Frame", Vector3(sx + face_in * 0.24, 1.15, dz), Vector3(0.12, 2.28, 1.18), METAL, 5, 3, 40, 0.015)
+		_add_part(self, "Utility Door", Vector3(sx + face_in * 0.27, 1.12, dz), Vector3(0.08, 2.12, 0.98), Color(0.32, 0.42, 0.48), 5, 3, 64, 0.015)
+		_add_part(self, "Door Handle", Vector3(sx + face_in * 0.34, 1.05, dz + 0.36), Vector3(0.06, 0.06, 0.18), METAL_LIGHT, 5, 3, 24, 0.008)
+
+		# Moody Wall Lanterns
+		for lz in [-3.4, 2.6]:
+			_add_decor_cyl(self, Vector3(sx + face_in * 0.42, 2.85, lz), 0.12, 0.10, 0.22, Color(1.0, 0.86, 0.56), 0.3, 0.0, Color(1.0, 0.78, 0.42), 1.5)
+			_add_omni(self, Vector3(sx + face_in * 0.72, 2.75, lz), Color(1.0, 0.80, 0.48), 1.4, 6.5)
+
+	# Both Alley Ends Enclosed with Brick Walls + Striped Barricades + Safety Cones!
+	for ez in [-6.8, 8.8]:
+		_add_part(self, "Alley End Wall", Vector3(0, 1.85, ez), Vector3(9.2, 3.7, 0.48), CONCRETE_DARK, 4, 3, 96, 0.03)
+		_add_part(self, "Alley End Coping", Vector3(0, 3.76, ez), Vector3(9.3, 0.14, 0.60), CONCRETE, 4, 3, 64, 0.02)
+	_spawn_barricade(self, Vector3(-1.4, 0, -5.2), 0)
+	_spawn_barricade(self, Vector3(1.4, 0, -5.2), 0)
+	_spawn_barricade(self, Vector3(-1.4, 0, 7.6), 0)
+	_spawn_barricade(self, Vector3(1.4, 0, 7.6), 0)
+	for cx in [-3.1, -1.8, -0.5, 0.8, 2.1, 3.2]:
+		_spawn_safety_cone(self, Vector3(cx, 0, -4.4 + _rng.randf_range(-0.2, 0.2)))
+	for cx in [-3.0, 0.0, 3.0]:
+		_spawn_safety_cone(self, Vector3(cx, 0, 6.8 + _rng.randf_range(-0.15, 0.15)))
+
+	# Rolling Commercial Dumpster (Articulated!)
+	var dump := Node3D.new()
+	dump.position = Vector3(-2.6, 0, -1.2)
+	_reserve(-2.6, -1.2, 1.2, 1.5)
+	add_child(dump)
+	_add_part(dump, "Dumpster Body", Vector3(0, 0.82, 0), Vector3(1.38, 1.22, 2.15), Color(0.20, 0.42, 0.28), 5, 3, 96, 0.03)
+	_add_part(dump, "Dumpster Rim", Vector3(0, 1.44, 0), Vector3(1.48, 0.10, 2.24), Color(0.16, 0.34, 0.22), 5, 3, 64, 0.015)
+	_add_part(dump, "Dumpster Lid L", Vector3(0, 1.52, -0.52), Vector3(1.44, 0.07, 1.04), Color(0.18, 0.19, 0.21), 5, 3, 56, 0.015, 4, 0.02, [], [], false, Vector3(4, 0, 0))
+	_add_part(dump, "Dumpster Lid R", Vector3(0, 1.52, 0.52), Vector3(1.44, 0.07, 1.04), Color(0.18, 0.19, 0.21), 5, 3, 56, 0.015, 4, 0.02, [], [], false, Vector3(-4, 0, 0))
+	for wx in [-0.56, 0.56]:
+		for wz in [-0.82, 0.82]:
+			_add_part(dump, "Dumpster Wheel", Vector3(wx, 0.12, wz), Vector3.ZERO, Color(0.16, 0.16, 0.18), 4, 2, 24, 0.0, 4, 0.02, [0.11, 0.11, 0.08, 12], [], false, Vector3(0, 0, 90))
+
+	# Electrical Transformer Box
+	_add_part(self, "Transformer Cabinet", Vector3(3.4, 0.72, 1.2), Vector3(0.75, 1.42, 1.15), Color(0.36, 0.44, 0.40), 5, 3, 64, 0.025)
+	_reserve(3.4, 1.2, 0.9, 0.9)
+
+	# Stacked Wooden Pallets & Metal Drums (scaled by density!)
+	var extra_drums := int(round(5.0 * _density))
+	for i in range(extra_drums):
+		var px := _rng.randf_range(-3.1, 3.1)
+		var pz := _rng.randf_range(-3.6, 5.2)
+		if _reserve(px, pz, 0.45, 0.45):
+			var dcols := [Color(0.24, 0.42, 0.66), Color(0.72, 0.26, 0.20), Color(0.78, 0.66, 0.22)]
+			var dcol: Color = dcols[i % 3]
+			_add_part(self, "Metal Barrel", Vector3(px, 0.45, pz), Vector3.ZERO, dcol, 5, 2, 44, 0.0, 4, 0.02, [0.28, 0.28, 0.88, 14])
+
+	var extra_pallets := int(round(3.0 * _density))
+	for i in range(extra_pallets):
+		var px := _rng.randf_range(-2.8, 2.8)
+		var pz := _rng.randf_range(-3.2, 4.8)
+		if _reserve(px, pz, 0.75, 0.65):
+			_add_part(self, "Wood Pallet", Vector3(px, 0.09, pz), Vector3(1.22, 0.16, 1.02), WOOD, 3, 4, 52, 0.01, 5, 0.04, [], [], false, Vector3(0, _rng.randf_range(-18, 18), 0))
+			if i == 0:
+				_add_part(self, "Wood Crate", Vector3(px, 0.44, pz), Vector3(0.68, 0.54, 0.68), WOOD_DARK, 3, 3, 48, 0.018)
+
+	# Extra safety cones scattered near hazards
+	for _i in range(int(round(4.0 * _density))):
+		var cx := _rng.randf_range(-2.6, 2.6)
+		var cz := _rng.randf_range(-2.8, 5.2)
+		if _reserve(cx, cz, 0.30, 0.30):
+			_spawn_safety_cone(self, Vector3(cx, 0, cz))
+
+	if player_node:
+		player_node.position = Vector3(0.0, 0.95, 5.8)
+		player_node.rotation.y = 0.0
+
+
+# ─── Theme 3: Bistro / Restaurant Exterior ────────────────────────────────────
+
+func _build_restaurant_exterior(player_node: Node3D) -> void:
+	var floor_pm := PlaneMesh.new()
+	floor_pm.size = Vector2(14, 11)
+	_add_part(self, "Bistro Patio Tiles", Vector3(0, 0, 2.2), Vector3.ZERO, Color(0.80, 0.72, 0.64), 1, 0, 144, 0.0, 4, 0.02, [], [], false, Vector3.ZERO, 2.0, floor_pm)
+
+	var awning_a := Color(0.68, 0.18, 0.20) if _rng.randf() < 0.5 else Color(0.16, 0.42, 0.28)
+	var awning_b := Color(0.95, 0.92, 0.86)
+	var fz := -3.2
+
+	# Storefront brick base + warm cream upper wall
+	_add_part(self, "Store Wainscot L", Vector3(-4.5, 0.50, fz), Vector3(5.0, 1.0, 0.38), BRICK, 2, 3, 72, 0.02)
+	_add_part(self, "Store Wainscot R", Vector3(4.5, 0.50, fz), Vector3(5.0, 1.0, 0.38), BRICK, 2, 3, 72, 0.02)
+	_add_part(self, "Store Pier FarL", Vector3(-6.4, 1.85, fz), Vector3(1.2, 3.7, 0.42), BRICK, 2, 3, 64, 0.02)
+	_add_part(self, "Store Pier MidL", Vector3(-1.55, 1.85, fz), Vector3(0.9, 3.7, 0.42), BRICK, 2, 3, 56, 0.02)
+	_add_part(self, "Store Pier MidR", Vector3(1.55, 1.85, fz), Vector3(0.9, 3.7, 0.42), BRICK, 2, 3, 56, 0.02)
+	_add_part(self, "Store Pier FarR", Vector3(6.4, 1.85, fz), Vector3(1.2, 3.7, 0.42), BRICK, 2, 3, 64, 0.02)
+	_add_part(self, "Store Header", Vector3(0, 3.15, fz), Vector3(14.2, 1.15, 0.44), STONE_LIGHT, 4, 3, 96, 0.02)
+
+	# Striped Canvas Awning across the storefront!
+	for i in range(10):
+		var ax := -5.85 + float(i) * 1.30
+		var acol := awning_a if (i % 2 == 0) else awning_b
+		_add_part(self, "Awning Stripe", Vector3(ax, 2.75, fz + 0.90), Vector3(1.28, 0.08, 1.65), acol, 0, 3, 40, 0.015, 4, 0.02, [], [], false, Vector3(24, 0, 0))
+	for sx in [-5.8, -2.0, 2.0, 5.8]:
+		_add_part(self, "Awning Bracket", Vector3(sx, 2.52, fz + 0.72), Vector3(0.06, 0.06, 1.35), METAL, 5, 3, 24, 0.008)
+
+	_spawn_downspout(self, -6.7, fz + 0.25, 3.55)
+	_spawn_downspout(self, 6.7, fz + 0.25, 3.55)
+	_spawn_drain_strip(self, Vector3(0, 0.025, fz + 1.15), 6.0, 4, false)
+
+	# Grimy Storefront Windows & Double Glass Entry Door
+	_add_part(self, "Bistro Window L", Vector3(-3.9, 1.78, fz + 0.06), Vector3(3.6, 1.56, 0.02), GLASS_CLEAN, 0, 1, 96, 0.0, 4, 0.02, [], [], true)
+	_add_part(self, "Bistro Window R", Vector3(3.9, 1.78, fz + 0.06), Vector3(3.6, 1.56, 0.02), GLASS_CLEAN, 0, 1, 96, 0.0, 4, 0.02, [], [], true)
+	_add_part(self, "Bistro Door Glass L", Vector3(-0.52, 1.25, fz + 0.08), Vector3(0.96, 2.38, 0.02), GLASS_CLEAN, 0, 1, 80, 0.0, 4, 0.02, [], [], true)
+	_add_part(self, "Bistro Door Glass R", Vector3(0.52, 1.25, fz + 0.04), Vector3(0.96, 2.38, 0.02), GLASS_CLEAN, 0, 1, 80, 0.0, 4, 0.02, [], [], true)
+	_add_part(self, "Bistro Door Bar", Vector3(0, 1.25, fz + 0.12), Vector3(0.08, 2.42, 0.10), WOOD_DARK, 3, 3, 32, 0.01)
+
+	# Warm Cozy Bistro Interior (visible through washed glass!)
+	var bi := Node3D.new()
+	bi.name = "BistroInterior"
+	add_child(bi)
+	_add_decor_box(bi, Vector3(0, 0.02, -5.4), Vector3(13.2, 0.04, 4.4), Color(0.46, 0.28, 0.16), 0.45)
+	_add_decor_box(bi, Vector3(0, 1.85, -7.5), Vector3(13.2, 3.7, 0.2), Color(0.84, 0.72, 0.56), 0.88)
+	_add_decor_box(bi, Vector3(0, 3.55, -5.4), Vector3(13.2, 0.2, 4.4), Color(0.32, 0.24, 0.18), 0.9)
+	# Counter & glowing hanging Edison pendants
+	_add_decor_box(bi, Vector3(0, 0.55, -6.5), Vector3(4.6, 1.05, 0.82), Color(0.38, 0.22, 0.14), 0.45)
+	_add_decor_box(bi, Vector3(0, 2.0, -7.35), Vector3(3.4, 1.15, 0.06), Color(0.14, 0.17, 0.16), 0.9)
+	for lx in [-3.8, -1.6, 1.6, 3.8]:
+		_add_decor_cyl(bi, Vector3(lx, 2.55, -5.2), 0.08, 0.18, 0.20, Color(1.0, 0.88, 0.62), 0.3, 0.0, Color(1.0, 0.80, 0.46), 1.6)
+		_add_decor_cyl(bi, Vector3(lx, 0.72, -5.4), 0.42, 0.42, 0.06, Color(0.95, 0.92, 0.86), 0.8)
+		_add_decor_cyl(bi, Vector3(lx, 0.36, -5.4), 0.04, 0.06, 0.70, METAL, 0.4, 0.7)
+	_add_omni(bi, Vector3(-2.6, 2.4, -5.2), Color(1.0, 0.82, 0.52), 2.5, 9.0)
+	_add_omni(bi, Vector3(2.6, 2.4, -5.2), Color(1.0, 0.82, 0.52), 2.5, 9.0)
+
+	# Enclosed Patio Side Walls & Wrought-Iron Railing
+	for sx in [-6.9, 6.9]:
+		_add_part(self, "Patio Brick Wall", Vector3(sx, 1.25, 2.2), Vector3(0.42, 2.5, 11.2), BRICK, 2, 3, 96, 0.025)
+		_add_part(self, "Wall Coping", Vector3(sx, 2.56, 2.2), Vector3(0.54, 0.12, 11.3), STONE_LIGHT, 4, 3, 64, 0.02)
+	_add_part(self, "South Patio Wall", Vector3(0, 0.65, 7.6), Vector3(14.0, 1.3, 0.38), BRICK, 2, 3, 96, 0.025)
+	_add_part(self, "South Wall Coping", Vector3(0, 1.36, 7.6), Vector3(14.1, 0.12, 0.50), STONE_LIGHT, 4, 3, 80, 0.02)
+
+	# Chalkboard A-Frame Menu Sign & Host Podium
+	var aframe := Node3D.new()
+	aframe.position = Vector3(-1.85, 0, -0.4)
+	aframe.rotation_degrees.y = 18
+	_reserve(-1.85, -0.4, 0.6, 0.6)
+	add_child(aframe)
+	_add_part(aframe, "Menu Board Front", Vector3(0, 0.56, 0.16), Vector3(0.68, 1.05, 0.05), Color(0.16, 0.18, 0.18), 4, 3, 48, 0.01, 4, 0.02, [], [], false, Vector3(-14, 0, 0))
+	_add_part(aframe, "Menu Board Back", Vector3(0, 0.56, -0.16), Vector3(0.68, 1.05, 0.05), WOOD_DARK, 3, 3, 40, 0.01, 4, 0.02, [], [], false, Vector3(14, 0, 0))
+
+	# Patio Mushroom Heaters
+	for hx in [-4.8, 4.8]:
+		var ht := Node3D.new()
+		ht.position = Vector3(hx, 0, 0.2)
+		_reserve(hx, 0.2, 0.65, 0.65)
+		add_child(ht)
+		_add_part(ht, "Heater Tank Base", Vector3(0, 0.42, 0), Vector3.ZERO, METAL_LIGHT, 5, 2, 40, 0.0, 4, 0.02, [0.22, 0.26, 0.82, 14])
+		_add_part(ht, "Heater Pole", Vector3(0, 1.38, 0), Vector3.ZERO, METAL_LIGHT, 5, 2, 32, 0.0, 4, 0.02, [0.04, 0.04, 1.15, 10])
+		_add_part(ht, "Heater Reflector", Vector3(0, 2.02, 0), Vector3.ZERO, METAL_LIGHT, 5, 5, 48, 0.0, 4, 0.02, [], [HEATER_DOME, 14])
+
+	_spawn_urn_planter(self, Vector3(-2.1, 0, -2.0))
+	_spawn_urn_planter(self, Vector3(2.1, 0, -2.0))
+	_spawn_trash_bin(self, Vector3(5.6, 0, 5.8), awning_a)
+	_spawn_lamp_post(self, Vector3(-5.8, 0, 5.6))
+	_spawn_lamp_post(self, Vector3(5.8, 0, -1.2))
+
+	# Density-scaled Bistro Sets
+	var spots := [Vector3(-3.4, 0, 2.2), Vector3(0.0, 0, 2.6), Vector3(3.4, 0, 2.2), Vector3(-2.4, 0, 5.2), Vector3(2.6, 0, 5.2)]
+	var count := clampi(int(round(3.5 * _density)), 2, spots.size())
+	for i in range(count):
+		var sp: Vector3 = spots[i] + Vector3(_rng.randf_range(-0.25, 0.25), 0, _rng.randf_range(-0.25, 0.25))
+		if _reserve(sp.x, sp.z, 1.1, 0.85):
+			_spawn_cafe_set(self, sp, awning_a if (i % 2 == 0) else awning_b, true)
+
+	if player_node:
+		player_node.position = Vector3(0.0, 0.95, 5.9)
+		player_node.rotation.y = 0.0
+
+
+# ─── Theme 4: Procedural Backyard Variant ─────────────────────────────────────
+
+func _build_procedural_backyard(player_node: Node3D) -> void:
+	var floor_pm := PlaneMesh.new()
+	floor_pm.size = Vector2(14, 11)
+	_add_part(self, "Patio Tiles", Vector3(0, 0, 2.5), Vector3.ZERO, Color(0.80, 0.76, 0.70), 1, 0, 144, 0.0, 4, 0.02, [], [], false, Vector3.ZERO, 2.0, floor_pm)
+
+	var siding := Color(0.76, 0.84, 0.88).lerp(Color(0.88, 0.84, 0.74), _rng.randf())
+	_add_part(self, "House Wall L", Vector3(-4.7, 1.65, -3.0), Vector3(4.6, 3.3, 0.30), siding, 7, 1, 80)
+	_add_part(self, "House Wall R", Vector3(4.7, 1.65, -3.0), Vector3(4.6, 3.3, 0.30), siding, 7, 1, 80)
+	_add_part(self, "House Header", Vector3(0, 2.82, -3.0), Vector3(4.8, 0.96, 0.30), siding, 7, 1, 72)
+	_add_part(self, "Roof Fascia", Vector3(0, 3.28, -2.2), Vector3(14.5, 0.22, 0.12), STONE_LIGHT, 3, 3, 80, 0.015)
+	_add_part(self, "Rain Gutter", Vector3(0, 3.14, -2.08), Vector3(14.4, 0.12, 0.14), METAL_LIGHT, 5, 3, 80, 0.015)
+	_add_part(self, "Glass Door L", Vector3(-1.14, 1.18, -2.93), Vector3(2.2, 2.3, 0.02), GLASS_CLEAN, 0, 1, 96, 0.0, 4, 0.02, [], [], true)
+	_add_part(self, "Glass Door R", Vector3(1.14, 1.18, -3.00), Vector3(2.2, 2.3, 0.02), GLASS_CLEAN, 0, 1, 96, 0.0, 4, 0.02, [], [], true)
+	_spawn_downspout(self, -6.5, -2.75, 3.2)
+	_spawn_downspout(self, 6.5, -2.75, 3.2)
+	_spawn_drain_strip(self, Vector3(0, 0.025, -2.22), 5.0, 4, false)
+
+	# Simple warm interior behind glass
+	var hi := Node3D.new()
+	add_child(hi)
+	_add_decor_box(hi, Vector3(0, 0.02, -5.0), Vector3(12, 0.04, 4.0), Color(0.56, 0.36, 0.22), 0.45)
+	_add_decor_box(hi, Vector3(0, 1.7, -7.0), Vector3(12, 3.4, 0.2), Color(0.92, 0.88, 0.78), 0.9)
+	_add_decor_box(hi, Vector3(0, 0.48, -5.8), Vector3(2.8, 0.72, 0.9), Color(0.30, 0.48, 0.56), 0.88)
+	_add_omni(hi, Vector3(0, 2.5, -4.8), Color(1.0, 0.84, 0.56), 2.5, 8.5)
+
+	for sx in [-7.0, 7.0]:
+		_add_part(self, "Yard Wall", Vector3(sx, 1.25, 2.5), Vector3(0.42, 2.5, 11.4), BRICK, 2, 3, 96, 0.02)
+		_add_part(self, "Yard Coping", Vector3(sx, 2.56, 2.5), Vector3(0.54, 0.12, 11.5), STONE_LIGHT, 4, 3, 64, 0.02)
+	_add_part(self, "South Wall", Vector3(0, 1.25, 8.0), Vector3(14.4, 2.5, 0.42), BRICK, 2, 3, 96, 0.02)
+
+	var props_count := clampi(int(round(6.0 * _density)), 3, 10)
+	for i in range(props_count):
+		var px := _rng.randf_range(-5.2, 5.2)
+		var pz := _rng.randf_range(-0.6, 6.2)
+		if not _reserve(px, pz, 1.15, 0.95):
+			continue
+		match i % 4:
+			0: _spawn_cafe_set(self, Vector3(px, 0, pz), Color(0.86, 0.78, 0.62), true)
+			1: _spawn_bench(self, Vector3(px, 0, pz), _rng.randf_range(-30, 30) + 180.0)
+			2: _spawn_urn_planter(self, Vector3(px, 0, pz))
+			3: _spawn_trash_bin(self, Vector3(px, 0, pz))
+
+	if player_node:
+		player_node.position = Vector3(0.0, 0.95, 5.4)
+		player_node.rotation.y = 0.0

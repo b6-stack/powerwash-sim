@@ -1,0 +1,263 @@
+extends Node
+
+## Global game state, persistent options, bankroll, scoring, and job configuration.
+
+const SAVE_PATH := "user://powerwash_save.cfg"
+
+const FIXED_LEVELS := [
+	{
+		"id": "backyard",
+		"title": "Backyard Patio & House",
+		"theme": "backyard",
+		"desc": "Handcrafted enclosed yard with house, grimy glass doors, warm interior, gutters, drains & gardens.",
+		"base_pay": 250,
+		"time_limit": 300,
+		"difficulty": "Easy",
+		"scene": "res://scenes/main.tscn",
+	},
+	{
+		"id": "office_courtyard",
+		"title": "Office Courtyard Plaza",
+		"theme": "office_courtyard",
+		"desc": "Glass-facade office lobby, granite fountain, bike rack, bollards, cafe seating & plaza drains.",
+		"base_pay": 420,
+		"time_limit": 300,
+		"difficulty": "Medium",
+		"scene": "res://scenes/procedural_level.tscn",
+		"seed": 1042,
+	},
+	{
+		"id": "city_alley",
+		"title": "City Service Alley",
+		"theme": "city_alley",
+		"desc": "Enclosed brick alley with cones, barricades, rolling dumpster, AC units, pipes, barrels & pallets.",
+		"base_pay": 380,
+		"time_limit": 240,
+		"difficulty": "Medium",
+		"scene": "res://scenes/procedural_level.tscn",
+		"seed": 2088,
+	},
+	{
+		"id": "restaurant_exterior",
+		"title": "Bistro Restaurant Patio",
+		"theme": "restaurant_exterior",
+		"desc": "Striped awning storefront, grimy dining windows, heaters, menu board, olive planters & bistro sets.",
+		"base_pay": 480,
+		"time_limit": 300,
+		"difficulty": "Hard",
+		"scene": "res://scenes/procedural_level.tscn",
+		"seed": 3177,
+	},
+]
+
+signal settings_changed
+signal money_changed(new_amount: int)
+
+# Persistent player progression
+var money: int = 0
+var jobs_completed: int = 0
+var best_scores: Dictionary = {}
+
+# Options
+var volume: float = 0.85
+var look_sensitivity: float = 1.0
+var move_speed: float = 4.2
+var invert_y: bool = false
+var touch_controls_mode: int = 0 # 0: Auto, 1: Always On, 2: Off
+
+# Active job configuration
+var mode: String = "fixed" # "fixed" | "procedural"
+var current_level_id: String = "backyard"
+var current_title: String = "Backyard Patio & House"
+var proc_theme: String = "office_courtyard"
+var proc_seed: int = 1042
+var proc_density: float = 1.0
+var proc_dirt_level: float = 1.0
+var time_limit: float = 0.0 # 0 = untimed
+var base_pay: int = 250
+
+
+func _ready() -> void:
+	load_data()
+	apply_audio_volume()
+
+
+func apply_audio_volume() -> void:
+	var bus := AudioServer.get_bus_index("Master")
+	if bus >= 0:
+		var db := linear_to_db(maxf(0.0001, volume))
+		AudioServer.set_bus_volume_db(bus, db)
+		AudioServer.set_bus_mute(bus, volume <= 0.001)
+
+
+func set_option_volume(v: float) -> void:
+	volume = clampf(v, 0.0, 1.0)
+	apply_audio_volume()
+	settings_changed.emit()
+	save_data()
+
+
+func set_option_look_sensitivity(v: float) -> void:
+	look_sensitivity = clampf(v, 0.35, 2.5)
+	settings_changed.emit()
+	save_data()
+
+
+func set_option_move_speed(v: float) -> void:
+	move_speed = clampf(v, 2.4, 7.2)
+	settings_changed.emit()
+	save_data()
+
+
+func set_option_invert_y(val: bool) -> void:
+	invert_y = val
+	settings_changed.emit()
+	save_data()
+
+
+func set_option_touch_mode(m: int) -> void:
+	touch_controls_mode = clampi(m, 0, 2)
+	settings_changed.emit()
+	save_data()
+
+
+func should_show_touch_controls() -> bool:
+	if touch_controls_mode == 1:
+		return true
+	if touch_controls_mode == 2:
+		return false
+	return DisplayServer.is_touchscreen_available() or OS.has_feature("web") or OS.has_feature("mobile")
+
+
+func start_fixed_level(level_id: String) -> void:
+	for lv in FIXED_LEVELS:
+		if lv["id"] == level_id:
+			mode = "fixed"
+			current_level_id = lv["id"]
+			current_title = lv["title"]
+			proc_theme = lv["theme"]
+			proc_seed = int(lv.get("seed", 0))
+			proc_density = 1.0
+			proc_dirt_level = 1.0
+			time_limit = float(lv["time_limit"])
+			base_pay = int(lv["base_pay"])
+			get_tree().paused = false
+			Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+			get_tree().change_scene_to_file(lv["scene"])
+			return
+
+
+func start_procedural_level(theme: String, density: float, dirt_level: float, limit_sec: float, seed_val: int) -> void:
+	var themes := ["office_courtyard", "city_alley", "restaurant_exterior", "backyard"]
+	if theme == "random" or theme == "":
+		var rng := RandomNumberGenerator.new()
+		rng.randomize()
+		theme = themes[rng.randi_range(0, themes.size() - 1)]
+
+	if seed_val == 0:
+		var rng := RandomNumberGenerator.new()
+		rng.randomize()
+		seed_val = rng.randi_range(100, 999999)
+
+	mode = "procedural"
+	current_level_id = "proc_%s_%d" % [theme, seed_val]
+	proc_theme = theme
+	proc_seed = seed_val
+	proc_density = density
+	proc_dirt_level = dirt_level
+	time_limit = limit_sec
+	var theme_labels := {
+		"office_courtyard": "Office Courtyard",
+		"city_alley": "City Alley",
+		"restaurant_exterior": "Restaurant Patio",
+		"backyard": "Backyard",
+	}
+	current_title = "Procedural %s #%d" % [theme_labels.get(theme, theme), seed_val % 1000]
+	base_pay = int(round(300.0 * density * (0.75 + 0.25 * dirt_level) * (1.2 if limit_sec > 0.0 else 1.0)))
+	get_tree().paused = false
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	get_tree().change_scene_to_file("res://scenes/procedural_level.tscn")
+
+
+func restart_current_level() -> void:
+	get_tree().paused = false
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	get_tree().reload_current_scene()
+
+
+func return_to_menu() -> void:
+	get_tree().paused = false
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	get_tree().change_scene_to_file("res://scenes/start_menu.tscn")
+
+
+func calculate_reward(clean_ratio: float, elapsed_sec: float, limit_sec: float, part_count: int) -> Dictionary:
+	var clamped_ratio := clampf(clean_ratio, 0.0, 1.0)
+	var earned_base := int(round(float(base_pay) * clamped_ratio))
+	var completion_bonus := 0
+	var time_bonus := 0
+	var stars := 0
+
+	if clamped_ratio >= 0.99:
+		completion_bonus = int(round(float(base_pay) * 0.35))
+		stars = 2
+		if limit_sec > 0.0 and elapsed_sec <= limit_sec:
+			var remain_frac := clampf((limit_sec - elapsed_sec) / limit_sec, 0.0, 1.0)
+			time_bonus = int(round(float(base_pay) * 0.45 * remain_frac))
+			if remain_frac >= 0.15:
+				stars = 3
+		elif limit_sec <= 0.0:
+			stars = 3 if elapsed_sec <= 240.0 else 2
+	elif clamped_ratio >= 0.65:
+		stars = 1
+
+	var total_cash := earned_base + completion_bonus + time_bonus
+	var score := int(round(clamped_ratio * 1000.0 + float(part_count) * 4.0 + float(time_bonus) * 3.0))
+	return {
+		"base_pay": earned_base,
+		"completion_bonus": completion_bonus,
+		"time_bonus": time_bonus,
+		"total_cash": total_cash,
+		"score": score,
+		"stars": stars,
+	}
+
+
+func record_job_result(reward: Dictionary) -> void:
+	var cash := int(reward.get("total_cash", 0))
+	var score := int(reward.get("score", 0))
+	money += cash
+	jobs_completed += 1
+	var prev_best := int(best_scores.get(current_level_id, 0))
+	if score > prev_best:
+		best_scores[current_level_id] = score
+	money_changed.emit(money)
+	save_data()
+
+
+func save_data() -> void:
+	var cfg := ConfigFile.new()
+	cfg.set_value("progress", "money", money)
+	cfg.set_value("progress", "jobs_completed", jobs_completed)
+	cfg.set_value("progress", "best_scores", best_scores)
+	cfg.set_value("options", "volume", volume)
+	cfg.set_value("options", "look_sensitivity", look_sensitivity)
+	cfg.set_value("options", "move_speed", move_speed)
+	cfg.set_value("options", "invert_y", invert_y)
+	cfg.set_value("options", "touch_controls_mode", touch_controls_mode)
+	cfg.save(SAVE_PATH)
+
+
+func load_data() -> void:
+	var cfg := ConfigFile.new()
+	if cfg.load(SAVE_PATH) != OK:
+		return
+	money = int(cfg.get_value("progress", "money", 0))
+	jobs_completed = int(cfg.get_value("progress", "jobs_completed", 0))
+	var bs = cfg.get_value("progress", "best_scores", {})
+	best_scores = bs if bs is Dictionary else {}
+	volume = float(cfg.get_value("options", "volume", 0.85))
+	look_sensitivity = float(cfg.get_value("options", "look_sensitivity", 1.0))
+	move_speed = float(cfg.get_value("options", "move_speed", 4.2))
+	invert_y = bool(cfg.get_value("options", "invert_y", false))
+	touch_controls_mode = int(cfg.get_value("options", "touch_controls_mode", 0))

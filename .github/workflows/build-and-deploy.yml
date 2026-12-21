@@ -1,4 +1,4 @@
-name: Build Web (GitHub Pages) & iOS IPA
+name: Build Web (GitHub Pages), iOS IPA & Android APK
 
 on:
   push:
@@ -76,12 +76,12 @@ jobs:
           GODOT_BIN="/tmp/godot/Godot.app/Contents/MacOS/Godot"
           mkdir -p build/ios
           "$GODOT_BIN" --headless --import --quit || true
-          "$GODOT_BIN" --headless --export-release "iOS" build/ios/PowerWash.xcodeproj || true
-          test -d build/ios/PowerWash.xcodeproj
+          "$GODOT_BIN" --headless --export-release "iOS" build/ios/GrimeBlast.xcodeproj || true
+          test -d build/ios/GrimeBlast.xcodeproj
 
           xcodebuild \
-            -project build/ios/PowerWash.xcodeproj \
-            -scheme PowerWash \
+            -project build/ios/GrimeBlast.xcodeproj \
+            -scheme GrimeBlast \
             -configuration Release \
             -sdk iphoneos \
             CODE_SIGNING_ALLOWED=NO \
@@ -91,11 +91,67 @@ jobs:
             build
 
           mkdir -p build/ios/Payload
-          cp -R build/ios/out/PowerWash.app build/ios/Payload/
-          cd build/ios && zip -qr PowerWash-unsigned.ipa Payload
+          cp -R build/ios/out/GrimeBlast.app build/ios/Payload/
+          cd build/ios && zip -qr GrimeBlast-unsigned.ipa Payload
 
       - name: Upload Unsigned IPA Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: PowerWash-unsigned-ipa
-          path: build/ios/PowerWash-unsigned.ipa
+          name: GrimeBlast-unsigned-ipa
+          path: build/ios/GrimeBlast-unsigned.ipa
+
+  build-android-apk:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Download Godot ${{ env.GODOT_RELEASE }} & Export Templates
+        run: |
+          mkdir -p "$HOME/.local/share/godot/export_templates/${GODOT_VERSION}.stable"
+          curl -sSL -o godot.zip "https://github.com/godotengine/godot/releases/download/${GODOT_RELEASE}/Godot_v${GODOT_RELEASE}_linux.x86_64.zip"
+          unzip -q godot.zip -d /tmp/godot
+          mv /tmp/godot/Godot_v${GODOT_RELEASE}_linux.x86_64 /usr/local/bin/godot
+          chmod +x /usr/local/bin/godot
+
+          curl -sSL -o templates.tpz "https://github.com/godotengine/godot/releases/download/${GODOT_RELEASE}/Godot_v${GODOT_RELEASE}_export_templates.tpz"
+          unzip -q templates.tpz -d /tmp/templates
+          mv /tmp/templates/templates/* "$HOME/.local/share/godot/export_templates/${GODOT_VERSION}.stable/"
+
+      - name: Configure Android SDK & Debug Keystore for Godot
+        run: |
+          mkdir -p "$HOME/.android" "$HOME/.config/godot"
+          if [ ! -f "$HOME/.android/debug.keystore" ]; then
+            keytool -keyalg RSA -genkeypair -alias androiddebugkey -keypass android \
+              -keystore "$HOME/.android/debug.keystore" -storepass android \
+              -dname "CN=Android Debug,O=Android,C=US" -validity 9999 -deststoretype pkcs12
+          fi
+          cat > "$HOME/.config/godot/editor_settings-4.7.tres" <<EOF
+          [gd_resource type="EditorSettings" format=3]
+
+          [resource]
+          export/android/java_sdk_path = "${JAVA_HOME}"
+          export/android/android_sdk_path = "${ANDROID_HOME}"
+          export/android/debug_keystore = "${HOME}/.android/debug.keystore"
+          export/android/debug_keystore_user = "androiddebugkey"
+          export/android/debug_keystore_pass = "android"
+          EOF
+
+      - name: Export Android Debug APK
+        run: |
+          mkdir -p build/android
+          godot --headless --import --quit || true
+          godot --headless --export-debug "Android" build/android/GrimeBlast-debug.apk
+          ls -lh build/android/GrimeBlast-debug.apk
+
+      - name: Upload Android APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: GrimeBlast-android-apk
+          path: build/android/GrimeBlast-debug.apk

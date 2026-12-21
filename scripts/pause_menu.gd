@@ -1,0 +1,225 @@
+class_name PauseMenu
+extends CanvasLayer
+
+## In-game Pause Menu (Resume, Restart, Live Options, Cash Out, Main Menu, Quit)
+## and End-of-Job Results Overlay (Stars, Time, Money, Score).
+
+signal cash_out_requested
+
+var _pause_panel: Control
+var _options_box: Control
+var _main_box: Control
+var _results_panel: Control
+var _results_body: Label
+var _results_title: Label
+var _cash_out_btn: Button
+var _is_paused: bool = false
+var _results_shown: bool = false
+
+
+func _ready() -> void:
+	process_mode = Node.PROCESS_MODE_ALWAYS
+	layer = 20
+	_build_ui()
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if _results_shown:
+		return
+	if event is InputEventKey and event.pressed and not event.echo and event.keycode == KEY_ESCAPE:
+		toggle_pause()
+		get_viewport().set_input_as_handled()
+
+
+func toggle_pause() -> void:
+	if _results_shown:
+		return
+	set_paused(not _is_paused)
+
+
+func set_paused(paused: bool, can_cash_out: bool = false) -> void:
+	_is_paused = paused
+	get_tree().paused = paused
+	_pause_panel.visible = paused
+	if paused:
+		_main_box.visible = true
+		_options_box.visible = false
+		_cash_out_btn.visible = can_cash_out
+		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+
+
+func show_results(title_txt: String, clean_ratio: float, elapsed_sec: float, reward: Dictionary) -> void:
+	_results_shown = true
+	_is_paused = true
+	_pause_panel.visible = false
+	_results_panel.visible = true
+	get_tree().paused = true
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+
+	var stars_count := int(reward.get("stars", 0))
+	var stars_str := "★".repeat(stars_count) + "☆".repeat(3 - stars_count)
+	var mins := int(elapsed_sec) / 60
+	var secs := int(elapsed_sec) % 60
+	var gs = get_node("/root/GameState")
+
+	_results_title.text = "%s   %s" % [title_txt, stars_str]
+	_results_body.text = (
+		"Clean Progress: %.0f%%\n" % (clean_ratio * 100.0)
+		+ "Time Used: %d:%02d\n" % [mins, secs]
+		+ "Base Pay: $%d\n" % int(reward["base_pay"])
+		+ "Completion Bonus: $%d\n" % int(reward["completion_bonus"])
+		+ "Time Bonus: $%d\n\n" % int(reward["time_bonus"])
+		+ "TOTAL EARNED: +$%d   (Score: %d)\n" % [int(reward["total_cash"]), int(reward["score"])]
+		+ "Bankroll: $%d" % gs.money
+	)
+
+
+func _build_ui() -> void:
+	# Pause Overlay
+	_pause_panel = Control.new()
+	_pause_panel.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_pause_panel.visible = false
+	add_child(_pause_panel)
+
+	var dim := ColorRect.new()
+	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
+	dim.color = Color(0.03, 0.05, 0.09, 0.72)
+	_pause_panel.add_child(dim)
+
+	var card := PanelContainer.new()
+	card.set_anchors_preset(Control.PRESET_CENTER)
+	card.offset_left = -220.0; card.offset_right = 220.0
+	card.offset_top = -220.0; card.offset_bottom = 220.0
+	var sb := StyleBoxFlat.new()
+	sb.bg_color = Color(0.11, 0.16, 0.24, 0.98)
+	sb.border_color = Color(0.24, 0.68, 0.94, 0.9)
+	sb.set_border_width_all(2)
+	sb.set_corner_radius_all(14)
+	sb.content_margin_left = 24; sb.content_margin_right = 24
+	sb.content_margin_top = 20; sb.content_margin_bottom = 20
+	card.add_theme_stylebox_override("panel", sb)
+	_pause_panel.add_child(card)
+
+	var stack := VBoxContainer.new()
+	stack.add_theme_constant_override("separation", 12)
+	card.add_child(stack)
+
+	var heading := Label.new()
+	heading.text = "PAUSED"
+	heading.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	heading.add_theme_font_size_override("font_size", 28)
+	heading.add_theme_color_override("font_color", Color(0.28, 0.78, 0.98))
+	stack.add_child(heading)
+
+	# Main pause buttons
+	_main_box = VBoxContainer.new()
+	_main_box.add_theme_constant_override("separation", 10)
+	stack.add_child(_main_box)
+
+	var gs = get_node("/root/GameState")
+	_add_btn(_main_box, "Resume", func(): set_paused(false))
+	_cash_out_btn = _add_btn(_main_box, "Finish & Cash Out", func(): cash_out_requested.emit())
+	_cash_out_btn.visible = false
+	_add_btn(_main_box, "Options", func():
+		_main_box.visible = false
+		_options_box.visible = true
+	)
+	_add_btn(_main_box, "Restart Job", func(): gs.restart_current_level())
+	_add_btn(_main_box, "Main Menu", func(): gs.return_to_menu())
+	if not OS.has_feature("web") and not OS.has_feature("ios"):
+		_add_btn(_main_box, "Quit Game", func(): get_tree().quit())
+
+	# Inline Options inside Pause Menu
+	_options_box = VBoxContainer.new()
+	_options_box.visible = false
+	_options_box.add_theme_constant_override("separation", 10)
+	stack.add_child(_options_box)
+
+	_add_slider(_options_box, "Volume", 0.0, 1.0, gs.volume, func(v): gs.set_option_volume(v))
+	_add_slider(_options_box, "Look Speed", 0.35, 2.5, gs.look_sensitivity, func(v): gs.set_option_look_sensitivity(v))
+	_add_slider(_options_box, "Move Speed", 2.4, 7.2, gs.move_speed, func(v): gs.set_option_move_speed(v))
+	var inv := CheckBox.new()
+	inv.text = "Invert Look Y"
+	inv.button_pressed = gs.invert_y
+	inv.toggled.connect(func(on): gs.set_option_invert_y(on))
+	_options_box.add_child(inv)
+	_add_btn(_options_box, "Back", func():
+		_options_box.visible = false
+		_main_box.visible = true
+	)
+
+	# Results Overlay
+	_results_panel = Control.new()
+	_results_panel.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_results_panel.visible = false
+	add_child(_results_panel)
+
+	var rdim := ColorRect.new()
+	rdim.set_anchors_preset(Control.PRESET_FULL_RECT)
+	rdim.color = Color(0.03, 0.05, 0.09, 0.78)
+	_results_panel.add_child(rdim)
+
+	var rcard := PanelContainer.new()
+	rcard.set_anchors_preset(Control.PRESET_CENTER)
+	rcard.offset_left = -250.0; rcard.offset_right = 250.0
+	rcard.offset_top = -220.0; rcard.offset_bottom = 220.0
+	rcard.add_theme_stylebox_override("panel", sb)
+	_results_panel.add_child(rcard)
+
+	var rbox := VBoxContainer.new()
+	rbox.add_theme_constant_override("separation", 14)
+	rcard.add_child(rbox)
+
+	_results_title = Label.new()
+	_results_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_results_title.add_theme_font_size_override("font_size", 26)
+	_results_title.add_theme_color_override("font_color", Color(0.98, 0.84, 0.30))
+	rbox.add_child(_results_title)
+
+	_results_body = Label.new()
+	_results_body.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_results_body.add_theme_font_size_override("font_size", 18)
+	rbox.add_child(_results_body)
+
+	var btn_row := HBoxContainer.new()
+	btn_row.add_theme_constant_override("separation", 12)
+	rbox.add_child(btn_row)
+
+	var retry := Button.new()
+	retry.text = "Play Again"
+	retry.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	retry.custom_minimum_size = Vector2(0, 48)
+	retry.pressed.connect(func(): gs.restart_current_level())
+	btn_row.add_child(retry)
+
+	var menu := Button.new()
+	menu.text = "Main Menu"
+	menu.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	menu.custom_minimum_size = Vector2(0, 48)
+	menu.pressed.connect(func(): gs.return_to_menu())
+	btn_row.add_child(menu)
+
+
+func _add_btn(parent: Control, label: String, cb: Callable) -> Button:
+	var b := Button.new()
+	b.text = label
+	b.custom_minimum_size = Vector2(0, 44)
+	b.add_theme_font_size_override("font_size", 17)
+	b.pressed.connect(cb)
+	parent.add_child(b)
+	return b
+
+
+func _add_slider(parent: Control, label_txt: String, lo: float, hi: float, cur: float, cb: Callable) -> void:
+	var row := HBoxContainer.new()
+	parent.add_child(row)
+	var lbl := Label.new()
+	lbl.text = label_txt
+	lbl.custom_minimum_size = Vector2(120, 0)
+	row.add_child(lbl)
+	var sl := HSlider.new()
+	sl.min_value = lo; sl.max_value = hi; sl.step = 0.05
+	sl.value = cur
+	sl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	sl.value_changed.connect(cb)
+	row.add_child(sl)

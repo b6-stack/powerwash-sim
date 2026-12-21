@@ -1,0 +1,280 @@
+[gd_scene load_steps=13 format=3]
+
+[ext_resource type="Script" path="res://scripts/procedural_level.gd" id="1_host"]
+[ext_resource type="Script" path="res://scripts/player_controller.gd" id="2_player"]
+[ext_resource type="Script" path="res://scripts/hud.gd" id="3_hud"]
+
+[sub_resource type="ProceduralSkyMaterial" id="ProceduralSkyMaterial_1"]
+sky_top_color = Color(0.32, 0.62, 0.92, 1)
+sky_horizon_color = Color(0.74, 0.86, 0.96, 1)
+ground_bottom_color = Color(0.24, 0.28, 0.20, 1)
+ground_horizon_color = Color(0.55, 0.62, 0.52, 1)
+
+[sub_resource type="Sky" id="Sky_1"]
+sky_material = SubResource("ProceduralSkyMaterial_1")
+
+[sub_resource type="Environment" id="Environment_1"]
+background_mode = 2
+sky = SubResource("Sky_1")
+ambient_light_source = 2
+ambient_light_color = Color(0.80, 0.85, 0.90, 1)
+ambient_light_energy = 0.58
+
+[sub_resource type="CapsuleShape3D" id="CapsuleShape3D_player"]
+radius = 0.35
+height = 1.7
+
+[sub_resource type="CylinderMesh" id="CylinderMesh_wand"]
+top_radius = 0.022
+bottom_radius = 0.026
+height = 0.7
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_wand"]
+albedo_color = Color(0.22, 0.24, 0.28, 1)
+metallic = 0.7
+roughness = 0.3
+
+[sub_resource type="CylinderMesh" id="CylinderMesh_ring"]
+top_radius = 0.032
+bottom_radius = 0.032
+height = 0.05
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_ring"]
+albedo_color = Color(0.28, 0.84, 0.42, 1)
+
+[sub_resource type="SphereMesh" id="SphereMesh_drop"]
+radius = 0.018
+height = 0.036
+radial_segments = 6
+rings = 4
+
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_water"]
+transparency = 1
+albedo_color = Color(0.82, 0.94, 1.0, 0.65)
+roughness = 0.1
+
+[node name="ProceduralLevel" type="Node3D"]
+script = ExtResource("1_host")
+
+[node name="WorldEnvironment" type="WorldEnvironment" parent="."]
+environment = SubResource("Environment_1")
+
+[node name="Sun" type="DirectionalLight3D" parent="."]
+transform = Transform3D(0.82, -0.38, 0.42, 0, 0.74, 0.67, -0.57, -0.55, 0.61, 5, 9, 6)
+light_energy = 1.12
+shadow_enabled = false
+
+[node name="FillLight" type="DirectionalLight3D" parent="."]
+transform = Transform3D(-0.82, 0.30, -0.49, 0, 0.85, 0.52, 0.57, 0.43, -0.70, -5, 6, -5)
+light_color = Color(0.84, 0.90, 1, 1)
+light_energy = 0.40
+shadow_enabled = false
+
+[node name="LevelRoot" type="Node3D" parent="."]
+
+[node name="Player" type="CharacterBody3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.95, 5.5)
+script = ExtResource("2_player")
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="Player"]
+shape = SubResource("CapsuleShape3D_player")
+
+[node name="Camera3D" type="Camera3D" parent="Player"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.65, 0)
+fov = 70.0
+near = 0.1
+
+[node name="WandPivot" type="Node3D" parent="Player/Camera3D"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.26, -0.22, -0.45)
+
+[node name="WandMesh" type="MeshInstance3D" parent="Player/Camera3D/WandPivot"]
+transform = Transform3D(1, 0, 0, 0, 0, 1, 0, -1, 0, 0, 0, 0)
+mesh = SubResource("CylinderMesh_wand")
+material_override = SubResource("StandardMaterial3D_wand")
+
+[node name="NozzleRing" type="MeshInstance3D" parent="Player/Camera3D/WandPivot"]
+transform = Transform3D(1, 0, 0, 0, 0, 1, 0, -1, 0, 0, 0, -0.36)
+mesh = SubResource("CylinderMesh_ring")
+material_override = SubResource("StandardMaterial3D_ring")
+
+[node name="NozzleTip" type="Node3D" parent="Player/Camera3D/WandPivot"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, -0.4)
+
+[node name="SprayParticles" type="CPUParticles3D" parent="Player/Camera3D/WandPivot/NozzleTip"]
+emitting = false
+amount = 90
+lifetime = 0.35
+mesh = SubResource("SphereMesh_drop")
+material_override = SubResource("StandardMaterial3D_water")
+direction = Vector3(0, 0, -1)
+spread = 8.0
+gravity = Vector3(0, -3.5, 0)
+initial_velocity_min = 14.0
+initial_velocity_max = 18.0
+
+[node name="HUD" type="CanvasLayer" parent="."]
+script = ExtResource("3_hud")
+player_path = NodePath("../Player")
+
+[node name="Crosshair" type="ColorRect" parent="HUD"]
+anchors_preset = 8
+anchor_left = 0.5
+anchor_top = 0.5
+anchor_right = 0.5
+anchor_bottom = 0.5
+offset_left = -4.0
+offset_top = -4.0
+offset_right = 4.0
+offset_bottom = 4.0
+mouse_filter = 2
+color = Color(1, 1, 1, 0.8)
+
+[node name="TopSafe" type="Control" parent="HUD"]
+layout_mode = 3
+anchors_preset = 10
+anchor_right = 1.0
+offset_left = 24.0
+offset_top = 16.0
+offset_right = -24.0
+offset_bottom = 126.0
+grow_horizontal = 2
+mouse_filter = 2
+
+[node name="TopPanel" type="PanelContainer" parent="HUD/TopSafe"]
+layout_mode = 1
+anchors_preset = 5
+anchor_left = 0.5
+anchor_right = 0.5
+offset_left = -280.0
+offset_right = 280.0
+offset_bottom = 66.0
+grow_horizontal = 2
+mouse_filter = 2
+
+[node name="VBox" type="VBoxContainer" parent="HUD/TopSafe/TopPanel"]
+layout_mode = 2
+mouse_filter = 2
+
+[node name="ProgressLabel" type="Label" parent="HUD/TopSafe/TopPanel/VBox"]
+layout_mode = 2
+text = "0% Clean"
+horizontal_alignment = 1
+
+[node name="ProgressBar" type="ProgressBar" parent="HUD/TopSafe/TopPanel/VBox"]
+custom_minimum_size = Vector2(0, 20)
+layout_mode = 2
+max_value = 100.0
+show_percentage = false
+
+[node name="ToastLabel" type="Label" parent="HUD/TopSafe"]
+visible = false
+layout_mode = 1
+anchors_preset = 5
+anchor_left = 0.5
+anchor_right = 0.5
+offset_left = -280.0
+offset_top = 72.0
+offset_right = 280.0
+offset_bottom = 104.0
+grow_horizontal = 2
+text = "CLEANED!"
+horizontal_alignment = 1
+
+[node name="BottomSafe" type="Control" parent="HUD"]
+layout_mode = 3
+anchors_preset = 12
+anchor_top = 1.0
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_left = 24.0
+offset_top = -260.0
+offset_right = -24.0
+offset_bottom = -20.0
+grow_horizontal = 2
+grow_vertical = 0
+mouse_filter = 2
+
+[node name="MovePad" type="ColorRect" parent="HUD/BottomSafe"]
+layout_mode = 1
+anchors_preset = 2
+anchor_top = 1.0
+anchor_bottom = 1.0
+offset_top = -180.0
+offset_right = 180.0
+grow_vertical = 0
+mouse_filter = 2
+color = Color(1, 1, 1, 0.20)
+
+[node name="Knob" type="ColorRect" parent="HUD/BottomSafe/MovePad"]
+layout_mode = 0
+offset_left = 56.0
+offset_top = 56.0
+offset_right = 124.0
+offset_bottom = 124.0
+mouse_filter = 2
+color = Color(1, 1, 1, 0.65)
+
+[node name="AimPad" type="ColorRect" parent="HUD/BottomSafe"]
+visible = false
+layout_mode = 1
+anchors_preset = 3
+anchor_left = 1.0
+anchor_top = 1.0
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_left = -396.0
+offset_top = -168.0
+offset_right = -228.0
+grow_horizontal = 0
+grow_vertical = 0
+mouse_filter = 2
+color = Color(0.65, 0.88, 1, 0.22)
+
+[node name="Knob" type="ColorRect" parent="HUD/BottomSafe/AimPad"]
+layout_mode = 0
+offset_left = 52.0
+offset_top = 52.0
+offset_right = 116.0
+offset_bottom = 116.0
+mouse_filter = 2
+color = Color(0.85, 0.96, 1, 0.72)
+
+[node name="AimLabel" type="Label" parent="HUD/BottomSafe/AimPad"]
+layout_mode = 1
+anchors_preset = 10
+anchor_right = 1.0
+offset_top = 4.0
+offset_bottom = 26.0
+grow_horizontal = 2
+mouse_filter = 2
+theme_override_font_sizes/font_size = 16
+text = "AIM"
+horizontal_alignment = 1
+
+[node name="RightControls" type="VBoxContainer" parent="HUD/BottomSafe"]
+layout_mode = 1
+anchors_preset = 3
+anchor_left = 1.0
+anchor_top = 1.0
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_left = -206.0
+offset_top = -242.0
+grow_horizontal = 0
+grow_vertical = 0
+theme_override_constants/separation = 10
+
+[node name="NozzleButton" type="Button" parent="HUD/BottomSafe/RightControls"]
+custom_minimum_size = Vector2(204, 72)
+layout_mode = 2
+focus_mode = 0
+theme_override_font_sizes/font_size = 19
+text = "Nozzle
+25° Medium"
+
+[node name="SprayButton" type="Button" parent="HUD/BottomSafe/RightControls"]
+custom_minimum_size = Vector2(204, 110)
+layout_mode = 2
+focus_mode = 0
+theme_override_font_sizes/font_size = 20
+text = "HOLD TO SPRAY"

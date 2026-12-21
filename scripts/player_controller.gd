@@ -1,37 +1,366 @@
 class_name PlayerController
 extends CharacterBody3D
 
-## First-person pressure washer controller supporting iPhone touch + desktop mouse/keyboard.
+## First-person multi-tool cleaning controller:
+##   1 = Pressure Washer (4 nozzles, H/V fan, zero-parallax volumetric jet + splash/mist)
+##   2 = Water Bucket (sloshes water, rinsing top lightly while thickening grime lower!)
+##   3 = Soap Foam Cannon (coats grime/sludge in suds so washer blasts it ~2x faster!)
 
 signal nozzle_changed(nozzle_name: String, index: int)
+signal fan_orientation_changed(is_vertical: bool)
+signal tool_changed(tool_name: String, tool_idx: int)
+signal target_changed(surface_name: String, ratio: float, in_range: bool)
+
+enum ToolType { WASHER = 0, BUCKET = 1, FOAM = 2 }
+
+const TOOL_NAMES := ["Pressure Washer", "Water Bucket", "Soap Foam"]
 
 const NOZZLES := [
-	{"name": "0° Pinpoint", "radius_uv": 0.022, "strength": 0.95, "spread_deg": 0.0, "rays": 1, "range": 9.0, "color": Color(0.95, 0.28, 0.24)},
-	{"name": "15° Narrow", "radius_uv": 0.036, "strength": 0.65, "spread_deg": 2.5, "rays": 3, "range": 7.5, "color": Color(0.96, 0.78, 0.20)},
-	{"name": "25° Medium", "radius_uv": 0.052, "strength": 0.45, "spread_deg": 5.0, "rays": 5, "range": 6.5, "color": Color(0.28, 0.84, 0.42)},
-	{"name": "40° Wide", "radius_uv": 0.075, "strength": 0.30, "spread_deg": 8.5, "rays": 7, "range": 5.5, "color": Color(0.92, 0.95, 0.98)},
+	{"name": "0° Pinpoint", "radius_uv": 0.022, "strength": 0.95, "spread_deg": 0.6, "rays": 1, "range": 10.5, "tightness": 0.96, "pitch_hz": 1.45, "color": Color(0.95, 0.28, 0.24)},
+	{"name": "15° Narrow", "radius_uv": 0.036, "strength": 0.68, "spread_deg": 3.0, "rays": 3, "range": 9.0, "tightness": 0.72, "pitch_hz": 1.18, "color": Color(0.96, 0.78, 0.20)},
+	{"name": "25° Medium", "radius_uv": 0.052, "strength": 0.48, "spread_deg": 5.5, "rays": 5, "range": 8.0, "tightness": 0.48, "pitch_hz": 0.96, "color": Color(0.28, 0.84, 0.42)},
+	{"name": "40° Wide", "radius_uv": 0.074, "strength": 0.34, "spread_deg": 9.0, "rays": 7, "range": 6.8, "tightness": 0.22, "pitch_hz": 0.76, "color": Color(0.92, 0.95, 0.98)},
 ]
 
 @export var move_speed: float = 4.2
 @export var touch_look_sensitivity: float = 0.0028
 @export var aim_stick_speed: float = 2.2
-@export var mouse_look_sensitivity: float = 0.0025
+@export var mouse_look_sensitivity: float = 0.0024
 
 @onready var camera: Camera3D = $Camera3D
+@onready var wand_pivot: Node3D = $Camera3D/WandPivot
+@onready var wand_mesh: MeshInstance3D = $Camera3D/WandPivot/WandMesh
+@onready var nozzle_tip: Node3D = $Camera3D/WandPivot/NozzleTip
 @onready var spray_particles: CPUParticles3D = $Camera3D/WandPivot/NozzleTip/SprayParticles
 @onready var nozzle_ring: MeshInstance3D = $Camera3D/WandPivot/NozzleRing
 
 var _yaw: float = 0.0
-var _pitch: float = -0.1
+var _pitch: float = -0.04
 var _move_input: Vector2 = Vector2.ZERO
 var _aim_input: Vector2 = Vector2.ZERO
 var _is_spraying: bool = false
+var _tool_idx: int = ToolType.WASHER
 var _nozzle_idx: int = 2
+var _fan_vertical: bool = false
 var _spray_accum: float = 0.0
+var _wand_base_pos: Vector3 = Vector3(0.26, -0.22, -0.45)
+var _recoil_t: float = 0.0
+
+var _invert_y: bool = false
+var _sens_mult: float = 1.0
+
+# Bucket swing state
+var _bucket_node: Node3D
+var _bucket_water: MeshInstance3D
+var _bucket_cooldown: float = 0.0
+var _bucket_swing_t: float = 0.0
+var _bucket_particles: CPUParticles3D
+
+# Foam bottle attachment
+var _foam_bottle: MeshInstance3D
+var _foam_particles: CPUParticles3D
+
+# Dynamic spray VFX nodes
+var _jet_mesh_inst: MeshInstance3D
+var _jet_mat: ShaderMaterial
+var _impact_quad: MeshInstance3D
+var _impact_mat: ShaderMaterial
+var _splash_particles: CPUParticles3D
+var _mist_particles: CPUParticles3D
+
+# Procedural audio (pressure washer hiss, bucket slosh, completion chime)
+var _spray_audio: AudioStreamPlayer
+var _spray_pb: AudioStreamGeneratorPlayback
+var _audio_gain: float = 0.0
+var _audio_lp: float = 0.0
+var _audio_phase: float = 0.0
+var _slosh_timer: float = 0.0
+var _rng := RandomNumberGenerator.new()
+
+var _chime_audio: AudioStreamPlayer
+var _chime_pb: AudioStreamGeneratorPlayback
+var _chime_timer: float = 0.0
+var _chime_phase1: float = 0.0
+var _chime_phase2: float = 0.0
+
+var _last_target_name: String = ""
+var _last_target_ratio: float = -1.0
+var _last_in_range: bool = false
 
 
 func _ready() -> void:
+	_rng.randomize()
+	_yaw = rotation.y
+	if camera:
+		_pitch = camera.rotation.x
+	if wand_pivot:
+		_wand_base_pos = wand_pivot.position
+	_apply_settings()
+	if has_node("/root/GameState"):
+		get_node("/root/GameState").settings_changed.connect(_apply_settings)
+	_setup_spray_fx()
+	_setup_extra_tools()
+	_setup_audio()
 	_apply_nozzle_visuals()
+	_apply_tool_visuals()
+
+
+func _apply_settings() -> void:
+	if not has_node("/root/GameState"):
+		return
+	var gs = get_node("/root/GameState")
+	move_speed = float(gs.move_speed)
+	_sens_mult = float(gs.look_sensitivity)
+	_invert_y = bool(gs.invert_y)
+
+
+func _setup_spray_fx() -> void:
+	if spray_particles:
+		spray_particles.emitting = false
+		spray_particles.visible = false
+
+	_jet_mat = ShaderMaterial.new()
+	_jet_mat.shader = preload("res://shaders/water_jet.gdshader")
+	_jet_mesh_inst = MeshInstance3D.new()
+	_jet_mesh_inst.name = "SprayFanJet"
+	_jet_mesh_inst.material_override = _jet_mat
+	_jet_mesh_inst.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_jet_mesh_inst.visible = false
+	if nozzle_tip:
+		nozzle_tip.add_child(_jet_mesh_inst)
+
+	_impact_mat = ShaderMaterial.new()
+	_impact_mat.shader = preload("res://shaders/water_impact.gdshader")
+	var quad := QuadMesh.new()
+	quad.size = Vector2(1.0, 1.0)
+	_impact_quad = MeshInstance3D.new()
+	_impact_quad.name = "SprayImpactFX"
+	_impact_quad.mesh = quad
+	_impact_quad.material_override = _impact_mat
+	_impact_quad.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_impact_quad.top_level = true
+	_impact_quad.visible = false
+	add_child(_impact_quad)
+
+	var drop_mesh := SphereMesh.new()
+	drop_mesh.radius = 0.013
+	drop_mesh.height = 0.042
+	drop_mesh.radial_segments = 5
+	drop_mesh.rings = 3
+	var drop_mat := StandardMaterial3D.new()
+	drop_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	drop_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	drop_mat.albedo_color = Color(0.88, 0.96, 1.0, 0.72)
+
+	_splash_particles = CPUParticles3D.new()
+	_splash_particles.name = "ImpactSplash"
+	_splash_particles.top_level = true
+	_splash_particles.emitting = false
+	_splash_particles.amount = 48
+	_splash_particles.lifetime = 0.22
+	_splash_particles.mesh = drop_mesh
+	_splash_particles.material_override = drop_mat
+	_splash_particles.direction = Vector3(0, 0, 1)
+	_splash_particles.spread = 76.0
+	_splash_particles.initial_velocity_min = 2.6
+	_splash_particles.initial_velocity_max = 5.4
+	_splash_particles.gravity = Vector3(0, -9.8, 0)
+	_splash_particles.scale_amount_min = 0.5
+	_splash_particles.scale_amount_max = 1.15
+	add_child(_splash_particles)
+
+	var mist_tex := GradientTexture2D.new()
+	mist_tex.width = 64
+	mist_tex.height = 64
+	mist_tex.fill = GradientTexture2D.FILL_RADIAL
+	mist_tex.fill_from = Vector2(0.5, 0.5)
+	mist_tex.fill_to = Vector2(1.0, 0.5)
+	var tex_grad := Gradient.new()
+	tex_grad.colors = PackedColorArray([Color(1, 1, 1, 0.75), Color(1, 1, 1, 0.0)])
+	mist_tex.gradient = tex_grad
+
+	var mist_mesh := QuadMesh.new()
+	mist_mesh.size = Vector2(0.46, 0.46)
+	var mist_mat := StandardMaterial3D.new()
+	mist_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mist_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mist_mat.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+	mist_mat.vertex_color_use_as_albedo = true
+	mist_mat.albedo_texture = mist_tex
+	mist_mat.albedo_color = Color(0.92, 0.97, 1.0, 0.34)
+	var mist_ramp := Gradient.new()
+	mist_ramp.colors = PackedColorArray([Color(1, 1, 1, 0.85), Color(1, 1, 1, 0.0)])
+
+	_mist_particles = CPUParticles3D.new()
+	_mist_particles.name = "ImpactMist"
+	_mist_particles.top_level = true
+	_mist_particles.emitting = false
+	_mist_particles.amount = 18
+	_mist_particles.lifetime = 0.42
+	_mist_particles.mesh = mist_mesh
+	_mist_particles.material_override = mist_mat
+	_mist_particles.color_ramp = mist_ramp
+	_mist_particles.direction = Vector3(0, 0.35, 1)
+	_mist_particles.spread = 65.0
+	_mist_particles.initial_velocity_min = 0.4
+	_mist_particles.initial_velocity_max = 1.2
+	_mist_particles.gravity = Vector3(0, 0.6, 0)
+	_mist_particles.scale_amount_min = 0.6
+	_mist_particles.scale_amount_max = 1.8
+	add_child(_mist_particles)
+
+
+func _setup_extra_tools() -> void:
+	if camera == null:
+		return
+
+	# 1. Held 3D Water Bucket (Tool 2: sloshes dirty water downward!)
+	_bucket_node = Node3D.new()
+	_bucket_node.name = "WaterBucket"
+	_bucket_node.position = Vector3(0.32, -0.34, -0.58)
+	camera.add_child(_bucket_node)
+
+	var body_mesh := CylinderMesh.new()
+	body_mesh.top_radius = 0.145
+	body_mesh.bottom_radius = 0.11
+	body_mesh.height = 0.25
+	body_mesh.radial_segments = 16
+	var body_mat := StandardMaterial3D.new()
+	body_mat.albedo_color = Color(0.18, 0.48, 0.82)
+	body_mat.roughness = 0.38
+	var b_inst := MeshInstance3D.new()
+	b_inst.mesh = body_mesh
+	b_inst.material_override = body_mat
+	_bucket_node.add_child(b_inst)
+
+	var rim_mesh := TorusMesh.new()
+	rim_mesh.inner_radius = 0.132
+	rim_mesh.outer_radius = 0.156
+	var rim_mat := StandardMaterial3D.new()
+	rim_mat.albedo_color = Color(0.14, 0.36, 0.64)
+	rim_mat.roughness = 0.4
+	var r_inst := MeshInstance3D.new()
+	r_inst.mesh = rim_mesh
+	r_inst.material_override = rim_mat
+	r_inst.position = Vector3(0, 0.125, 0)
+	_bucket_node.add_child(r_inst)
+
+	var water_mesh := CylinderMesh.new()
+	water_mesh.top_radius = 0.132
+	water_mesh.bottom_radius = 0.132
+	water_mesh.height = 0.02
+	var water_mat := StandardMaterial3D.new()
+	water_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	water_mat.albedo_color = Color(0.45, 0.78, 0.96, 0.78)
+	water_mat.roughness = 0.08
+	_bucket_water = MeshInstance3D.new()
+	_bucket_water.mesh = water_mesh
+	_bucket_water.material_override = water_mat
+	_bucket_water.position = Vector3(0, 0.085, 0)
+	_bucket_node.add_child(_bucket_water)
+
+	# Bucket slosh burst particles
+	var slosh_mesh := SphereMesh.new()
+	slosh_mesh.radius = 0.036
+	slosh_mesh.height = 0.07
+	slosh_mesh.radial_segments = 6
+	slosh_mesh.rings = 4
+	var slosh_mat := StandardMaterial3D.new()
+	slosh_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	slosh_mat.albedo_color = Color(0.62, 0.85, 0.96, 0.72)
+	slosh_mat.roughness = 0.12
+
+	_bucket_particles = CPUParticles3D.new()
+	_bucket_particles.name = "BucketSloshBurst"
+	_bucket_particles.position = Vector3(0, 0.12, -0.14)
+	_bucket_particles.one_shot = true
+	_bucket_particles.explosiveness = 0.92
+	_bucket_particles.emitting = false
+	_bucket_particles.amount = 55
+	_bucket_particles.lifetime = 0.55
+	_bucket_particles.mesh = slosh_mesh
+	_bucket_particles.material_override = slosh_mat
+	_bucket_particles.direction = Vector3(0, 0.28, -1)
+	_bucket_particles.spread = 28.0
+	_bucket_particles.initial_velocity_min = 6.5
+	_bucket_particles.initial_velocity_max = 10.5
+	_bucket_particles.gravity = Vector3(0, -11.5, 0)
+	_bucket_particles.scale_amount_min = 0.55
+	_bucket_particles.scale_amount_max = 1.45
+	_bucket_node.add_child(_bucket_particles)
+
+	# 2. Soap Foam Cannon Bottle attached below Wand (Tool 3)
+	if wand_pivot:
+		var bottle_mesh := CylinderMesh.new()
+		bottle_mesh.top_radius = 0.055
+		bottle_mesh.bottom_radius = 0.068
+		bottle_mesh.height = 0.22
+		var bottle_mat := StandardMaterial3D.new()
+		bottle_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		bottle_mat.albedo_color = Color(0.95, 0.97, 1.0, 0.86)
+		bottle_mat.roughness = 0.25
+		_foam_bottle = MeshInstance3D.new()
+		_foam_bottle.name = "FoamBottle"
+		_foam_bottle.mesh = bottle_mesh
+		_foam_bottle.material_override = bottle_mat
+		_foam_bottle.position = Vector3(0, -0.13, -0.26)
+		wand_pivot.add_child(_foam_bottle)
+
+	if nozzle_tip:
+		var f_mesh := SphereMesh.new()
+		f_mesh.radius = 0.032
+		f_mesh.height = 0.064
+		f_mesh.radial_segments = 6
+		f_mesh.rings = 4
+		var f_mat := StandardMaterial3D.new()
+		f_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		f_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		f_mat.albedo_color = Color(0.96, 0.99, 1.0, 0.85)
+		_foam_particles = CPUParticles3D.new()
+		_foam_particles.name = "FoamStream"
+		_foam_particles.emitting = false
+		_foam_particles.amount = 65
+		_foam_particles.lifetime = 0.42
+		_foam_particles.mesh = f_mesh
+		_foam_particles.material_override = f_mat
+		_foam_particles.direction = Vector3(0, 0, -1)
+		_foam_particles.spread = 11.0
+		_foam_particles.initial_velocity_min = 9.0
+		_foam_particles.initial_velocity_max = 13.0
+		_foam_particles.gravity = Vector3(0, -4.5, 0)
+		_foam_particles.scale_amount_min = 0.6
+		_foam_particles.scale_amount_max = 1.65
+		nozzle_tip.add_child(_foam_particles)
+
+
+func _setup_audio() -> void:
+	var gen := AudioStreamGenerator.new()
+	gen.mix_rate = 22050.0
+	gen.buffer_length = 0.12
+	_spray_audio = AudioStreamPlayer.new()
+	_spray_audio.name = "SprayAudio"
+	_spray_audio.stream = gen
+	_spray_audio.volume_db = -8.0
+	add_child(_spray_audio)
+	_spray_audio.play()
+	_spray_pb = _spray_audio.get_stream_playback() as AudioStreamGeneratorPlayback
+
+	var cgen := AudioStreamGenerator.new()
+	cgen.mix_rate = 22050.0
+	cgen.buffer_length = 0.45
+	_chime_audio = AudioStreamPlayer.new()
+	_chime_audio.name = "ChimeAudio"
+	_chime_audio.stream = cgen
+	_chime_audio.volume_db = -10.0
+	add_child(_chime_audio)
+	_chime_audio.play()
+	_chime_pb = _chime_audio.get_stream_playback() as AudioStreamGeneratorPlayback
+
+
+func play_clean_chime() -> void:
+	_chime_timer = 0.42
+	_chime_phase1 = 0.0
+	_chime_phase2 = 0.0
 
 
 func set_move_input(vec: Vector2) -> void:
@@ -42,55 +371,266 @@ func set_aim_input(vec: Vector2) -> void:
 	_aim_input = vec.limit_length(1.0)
 
 
+func select_tool(idx: int) -> void:
+	_tool_idx = clampi(idx, 0, TOOL_NAMES.size() - 1)
+	_is_spraying = false
+	_apply_tool_visuals()
+
+
+func cycle_tool() -> void:
+	select_tool((_tool_idx + 1) % TOOL_NAMES.size())
+
+
+func _apply_tool_visuals() -> void:
+	if wand_pivot:
+		wand_pivot.visible = (_tool_idx != ToolType.BUCKET)
+	if _bucket_node:
+		_bucket_node.visible = (_tool_idx == ToolType.BUCKET)
+	if _foam_bottle:
+		_foam_bottle.visible = (_tool_idx == ToolType.FOAM)
+	if _jet_mesh_inst and _tool_idx != ToolType.WASHER:
+		_jet_mesh_inst.visible = false
+	if _foam_particles and _tool_idx != ToolType.FOAM:
+		_foam_particles.emitting = false
+	if _splash_particles and _tool_idx != ToolType.WASHER:
+		_splash_particles.emitting = false
+	if _mist_particles and _tool_idx != ToolType.WASHER:
+		_mist_particles.emitting = false
+	tool_changed.emit(TOOL_NAMES[_tool_idx], _tool_idx)
+
+
 func set_spraying(active: bool) -> void:
+	if _tool_idx == ToolType.BUCKET:
+		if active:
+			_throw_bucket_slosh()
+		_is_spraying = false
+		return
+
 	_is_spraying = active
-	if spray_particles:
-		spray_particles.emitting = active
+	if not active:
+		if _jet_mesh_inst:
+			_jet_mesh_inst.visible = false
+		if _foam_particles:
+			_foam_particles.emitting = false
+		if _splash_particles:
+			_splash_particles.emitting = false
+		if _mist_particles:
+			_mist_particles.emitting = false
 
 
-func cycle_nozzle() -> void:
-	_nozzle_idx = (_nozzle_idx + 1) % NOZZLES.size()
+func _throw_bucket_slosh() -> void:
+	if _bucket_cooldown > 0.0 or camera == null:
+		return
+	_bucket_cooldown = 0.72
+	_bucket_swing_t = 1.0
+	_slosh_timer = 0.42
+	if _bucket_particles:
+		_bucket_particles.restart()
+		_bucket_particles.emitting = true
+
+	# Cast a wide cone of slosh splashes straight ahead
+	var space := get_world_3d().direct_space_state
+	var origin := camera.global_position
+	var cam_basis := camera.global_transform.basis
+	var offsets := [
+		Vector2(0.0, 0.0),
+		Vector2(-0.08, 0.02),
+		Vector2(0.08, 0.02),
+		Vector2(-0.04, -0.05),
+		Vector2(0.04, -0.05),
+	]
+	for off in offsets:
+		var dir := (cam_basis * Vector3(off.x, off.y, -1.0)).normalized()
+		var query := PhysicsRayQueryParameters3D.create(origin, origin + dir * 6.2)
+		query.exclude = [get_rid()]
+		var hit := space.intersect_ray(query)
+		if hit.is_empty():
+			continue
+		var col: Object = hit["collider"]
+		if col is Node:
+			var parent := (col as Node).get_parent()
+			if parent is CleanableSurface:
+				(parent as CleanableSurface).apply_bucket_slosh(hit["position"], hit["normal"], 0.14)
+
+
+func cycle_nozzle(step: int = 1) -> void:
+	_nozzle_idx = posmod(_nozzle_idx + step, NOZZLES.size())
 	_apply_nozzle_visuals()
+
+
+func toggle_fan_orientation() -> void:
+	_fan_vertical = not _fan_vertical
+	fan_orientation_changed.emit(_fan_vertical)
+	_rebuild_jet_mesh(maxf(1.2, _last_hit_dist()))
 
 
 func _apply_nozzle_visuals() -> void:
 	var n: Dictionary = NOZZLES[_nozzle_idx]
 	nozzle_changed.emit(n["name"], _nozzle_idx)
-	if spray_particles:
-		spray_particles.spread = maxf(2.0, float(n["spread_deg"]) * 1.4)
 	if nozzle_ring and nozzle_ring.material_override is StandardMaterial3D:
 		(nozzle_ring.material_override as StandardMaterial3D).albedo_color = n["color"]
+	if _jet_mat:
+		_jet_mat.set_shader_parameter("nozzle_tightness", float(n["tightness"]))
+	_rebuild_jet_mesh(maxf(1.2, _last_hit_dist()))
+
+
+func _last_hit_dist() -> float:
+	if camera == null or nozzle_tip == null:
+		return 3.0
+	return float(NOZZLES[_nozzle_idx]["range"]) * 0.6
+
+
+func _rebuild_jet_mesh(length: float) -> void:
+	if _jet_mesh_inst == null:
+		return
+	var n: Dictionary = NOZZLES[_nozzle_idx]
+	var spread_rad := deg_to_rad(float(n["spread_deg"]))
+	var half_end_w := maxf(0.032, tan(spread_rad) * length)
+	var half_start_w := 0.016
+	var half_end_thick := maxf(0.018, half_end_w * 0.24)
+	var half_start_thick := 0.012
+
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+
+	var sheets := [
+		[Vector3.RIGHT, half_start_w, half_end_w],
+		[Vector3.UP, half_start_thick, half_end_thick],
+	]
+	if _fan_vertical:
+		sheets = [
+			[Vector3.UP, half_start_w, half_end_w],
+			[Vector3.RIGHT, half_start_thick, half_end_thick],
+		]
+
+	for sh in sheets:
+		var axis: Vector3 = sh[0]
+		var sw: float = sh[1]
+		var ew: float = sh[2]
+		var p0 := -axis * sw
+		var p1 := axis * sw
+		var p2 := Vector3(0, 0, -length) + axis * ew
+		var p3 := Vector3(0, 0, -length) - axis * ew
+
+		st.set_uv(Vector2(0.0, 0.0)); st.add_vertex(p0)
+		st.set_uv(Vector2(1.0, 0.0)); st.add_vertex(p1)
+		st.set_uv(Vector2(1.0, 1.0)); st.add_vertex(p2)
+
+		st.set_uv(Vector2(0.0, 0.0)); st.add_vertex(p0)
+		st.set_uv(Vector2(1.0, 1.0)); st.add_vertex(p2)
+		st.set_uv(Vector2(0.0, 1.0)); st.add_vertex(p3)
+
+	_jet_mesh_inst.mesh = st.commit()
 
 
 func rotate_look_touch(relative: Vector2) -> void:
-	_rotate_look(relative * touch_look_sensitivity)
+	_rotate_look(relative * touch_look_sensitivity * _sens_mult)
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if DisplayServer.is_touchscreen_available():
+	if get_tree().paused:
 		return
 	if event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
-		_rotate_look((event as InputEventMouseMotion).relative * mouse_look_sensitivity)
+		_rotate_look((event as InputEventMouseMotion).relative * mouse_look_sensitivity * _sens_mult)
 	elif event is InputEventMouseButton:
 		var mb := event as InputEventMouseButton
 		if mb.button_index == MOUSE_BUTTON_LEFT:
 			if Input.mouse_mode != Input.MOUSE_MODE_CAPTURED and mb.pressed:
 				Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 			set_spraying(mb.pressed)
-	elif event is InputEventKey and event.pressed:
+		elif mb.pressed and mb.button_index == MOUSE_BUTTON_WHEEL_UP:
+			if _tool_idx == ToolType.WASHER:
+				cycle_nozzle(-1)
+			else:
+				select_tool(ToolType.WASHER)
+		elif mb.pressed and mb.button_index == MOUSE_BUTTON_WHEEL_DOWN:
+			if _tool_idx == ToolType.WASHER:
+				cycle_nozzle(1)
+			else:
+				select_tool(ToolType.WASHER)
+	elif event is InputEventKey:
 		var ke := event as InputEventKey
-		if ke.keycode == KEY_ESCAPE:
-			Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
-		elif ke.keycode == KEY_Q:
-			cycle_nozzle()
+		if ke.keycode == KEY_SPACE:
+			set_spraying(ke.pressed)
+		elif ke.pressed and not ke.echo:
+			if ke.keycode == KEY_Q:
+				cycle_nozzle(-1)
+			elif ke.keycode == KEY_E:
+				cycle_nozzle(1)
+			elif ke.keycode == KEY_R:
+				toggle_fan_orientation()
+			elif ke.keycode == KEY_1:
+				select_tool(ToolType.WASHER)
+			elif ke.keycode == KEY_2:
+				select_tool(ToolType.BUCKET)
+			elif ke.keycode == KEY_3:
+				select_tool(ToolType.FOAM)
+			elif ke.keycode == KEY_TAB:
+				cycle_tool()
 
 
 func _rotate_look(delta_rad: Vector2) -> void:
 	_yaw -= delta_rad.x
-	_pitch = clampf(_pitch - delta_rad.y, -1.25, 1.15)
+	var dy := -delta_rad.y if _invert_y else delta_rad.y
+	_pitch = clampf(_pitch - dy, -1.25, 1.15)
 	rotation.y = _yaw
 	if camera:
 		camera.rotation.x = _pitch
+
+
+func _process(delta: float) -> void:
+	if _bucket_cooldown > 0.0:
+		_bucket_cooldown = maxf(0.0, _bucket_cooldown - delta)
+	if _bucket_swing_t > 0.0:
+		_bucket_swing_t = maxf(0.0, _bucket_swing_t - delta * 2.2)
+	if _bucket_node and _bucket_node.visible:
+		var swing_arc := sin(_bucket_swing_t * PI)
+		_bucket_node.rotation.x = -swing_arc * 1.15
+		_bucket_node.position = Vector3(0.32, -0.34 + swing_arc * 0.14, -0.58 - swing_arc * 0.16)
+	if _bucket_water:
+		var fill := clampf(1.0 - _bucket_cooldown / 0.72, 0.15, 1.0)
+		_bucket_water.position.y = lerpf(-0.08, 0.085, fill)
+		_bucket_water.visible = fill > 0.2
+	_update_audio(delta)
+
+
+func _update_audio(delta: float) -> void:
+	if _spray_pb != null:
+		var target_gain := 0.22 if (_is_spraying and _tool_idx == ToolType.WASHER) else (0.14 if (_is_spraying and _tool_idx == ToolType.FOAM) else 0.0)
+		_audio_gain = move_toward(_audio_gain, target_gain, delta * 3.0)
+		var avail := _spray_pb.get_frames_available()
+		var n_pitch := float(NOZZLES[_nozzle_idx]["pitch_hz"]) if _tool_idx == ToolType.WASHER else 0.55
+		var alpha := clampf(0.18 * n_pitch, 0.07, 0.65)
+		for _i in range(avail):
+			var sample := 0.0
+			if _audio_gain > 0.001:
+				var white := _rng.randf_range(-1.0, 1.0)
+				_audio_lp += alpha * (white - _audio_lp)
+				var hiss := (white * 0.45 + _audio_lp * 0.55) * 0.72
+				_audio_phase = fmod(_audio_phase + 92.0 / 22050.0, 1.0)
+				var hum := sin(_audio_phase * TAU) * 0.14
+				sample += (hiss + hum) * _audio_gain
+			if _slosh_timer > 0.0:
+				_slosh_timer = maxf(0.0, _slosh_timer - 1.0 / 22050.0)
+				var env := sin(clampf(_slosh_timer / 0.42, 0.0, 1.0) * PI)
+				var wn := _rng.randf_range(-1.0, 1.0)
+				_audio_lp += 0.06 * (wn - _audio_lp)
+				sample += _audio_lp * env * 0.95
+			sample = clampf(sample, -0.85, 0.85)
+			_spray_pb.push_frame(Vector2(sample, sample))
+
+	if _chime_pb != null:
+		var cavail := _chime_pb.get_frames_available()
+		for _i in range(cavail):
+			if _chime_timer <= 0.0:
+				_chime_pb.push_frame(Vector2.ZERO)
+				continue
+			_chime_timer = maxf(0.0, _chime_timer - 1.0 / 22050.0)
+			var env := pow(_chime_timer / 0.42, 1.6)
+			_chime_phase1 = fmod(_chime_phase1 + 1046.5 / 22050.0, 1.0)
+			_chime_phase2 = fmod(_chime_phase2 + 1318.5 / 22050.0, 1.0)
+			var cs := (sin(_chime_phase1 * TAU) * 0.55 + sin(_chime_phase2 * TAU) * 0.45) * env * 0.35
+			_chime_pb.push_frame(Vector2(cs, cs))
 
 
 func _physics_process(delta: float) -> void:
@@ -123,13 +663,116 @@ func _physics_process(delta: float) -> void:
 	move_and_slide()
 
 	if _aim_input.length_squared() > 0.0025:
-		_rotate_look(_aim_input * aim_stick_speed * delta)
+		_rotate_look(_aim_input * aim_stick_speed * _sens_mult * delta)
+
+	_update_aim_and_fx(delta)
 
 	if _is_spraying:
 		_spray_accum += delta
-		if _spray_accum >= 0.04:
+		if _spray_accum >= 0.036:
 			_spray_accum = 0.0
-			_perform_spray_casts()
+			if _tool_idx == ToolType.WASHER:
+				_perform_spray_casts()
+			elif _tool_idx == ToolType.FOAM:
+				_perform_foam_casts()
+
+
+func _update_aim_and_fx(delta: float) -> void:
+	if camera == null or wand_pivot == null or nozzle_tip == null:
+		return
+
+	var space := get_world_3d().direct_space_state
+	var n: Dictionary = NOZZLES[_nozzle_idx]
+	var max_range := float(n["range"]) if _tool_idx == ToolType.WASHER else (6.2 if _tool_idx == ToolType.BUCKET else 7.2)
+	var spread_rad := deg_to_rad(float(n["spread_deg"]))
+
+	var origin := camera.global_position
+	var cam_fwd := -camera.global_transform.basis.z
+	var query := PhysicsRayQueryParameters3D.create(origin, origin + cam_fwd * max_range)
+	query.exclude = [get_rid()]
+	var hit := space.intersect_ray(query)
+
+	var aim_point := origin + cam_fwd * max_range
+	var has_hit := not hit.is_empty()
+	var clean_surf: CleanableSurface = null
+	if has_hit:
+		aim_point = hit["position"]
+		var col: Object = hit["collider"]
+		if col is Node:
+			var p := (col as Node).get_parent()
+			if p is CleanableSurface:
+				clean_surf = p as CleanableSurface
+
+	var t_name := clean_surf.surface_title if clean_surf != null else ""
+	var t_ratio := clean_surf.get_clean_ratio() if clean_surf != null else 0.0
+	if t_name != _last_target_name or absf(t_ratio - _last_target_ratio) > 0.01 or (clean_surf != null) != _last_in_range:
+		_last_target_name = t_name
+		_last_target_ratio = t_ratio
+		_last_in_range = clean_surf != null
+		target_changed.emit(t_name, t_ratio, _last_in_range)
+
+	# Wand recoil + zero-parallax aim convergence
+	var target_recoil := 1.0 if (_is_spraying and _tool_idx != ToolType.BUCKET) else 0.0
+	_recoil_t = move_toward(_recoil_t, target_recoil, delta * 9.0)
+	var vib := Vector3.ZERO
+	if _is_spraying and _tool_idx == ToolType.WASHER:
+		vib = Vector3(_rng.randf_range(-0.0028, 0.0028), _rng.randf_range(-0.0028, 0.0028), _rng.randf_range(-0.0020, 0.0020))
+	wand_pivot.position = _wand_base_pos + Vector3(0.0, -0.008 * _recoil_t, 0.032 * _recoil_t) + vib
+	if wand_pivot.global_position.distance_squared_to(aim_point) > 0.04:
+		wand_pivot.look_at(aim_point, camera.global_transform.basis.y)
+
+	var tip_pos := nozzle_tip.global_position
+	var jet_dist := maxf(0.18, tip_pos.distance_to(aim_point))
+	if _jet_mesh_inst:
+		var show_jet := _is_spraying and _tool_idx == ToolType.WASHER
+		_jet_mesh_inst.visible = show_jet
+		if show_jet:
+			_rebuild_jet_mesh(jet_dist)
+
+	if _foam_particles:
+		_foam_particles.emitting = _is_spraying and _tool_idx == ToolType.FOAM
+
+	if has_hit and (clean_surf != null or _is_spraying):
+		var hn: Vector3 = hit["normal"]
+		var hit_dist := origin.distance_to(aim_point)
+		var fan_span := maxf(0.10, tan(spread_rad) * hit_dist * 2.15) if _tool_idx == ToolType.WASHER else (0.72 if _tool_idx == ToolType.BUCKET else 0.45)
+		var fan_thick := maxf(0.075, fan_span * 0.24) if _tool_idx == ToolType.WASHER else fan_span * 0.85
+		var right_axis := camera.global_transform.basis.y if (_fan_vertical and _tool_idx == ToolType.WASHER) else camera.global_transform.basis.x
+		var up_axis := hn.cross(right_axis)
+		if up_axis.length_squared() < 0.001:
+			up_axis = hn.cross(Vector3.UP)
+			if up_axis.length_squared() < 0.001:
+				up_axis = hn.cross(Vector3.RIGHT)
+		up_axis = up_axis.normalized()
+		right_axis = up_axis.cross(hn).normalized()
+
+		if _impact_quad:
+			_impact_quad.visible = true
+			_impact_quad.global_transform = Transform3D(Basis(right_axis, up_axis, hn), aim_point + hn * 0.018)
+			if _is_spraying and _tool_idx == ToolType.WASHER:
+				_impact_quad.scale = Vector3(fan_span * 1.15, maxf(0.20, fan_thick * 2.1), 1.0)
+				_impact_mat.set_shader_parameter("is_preview", 0.0)
+				_impact_mat.set_shader_parameter("opacity", 0.78)
+			else:
+				_impact_quad.scale = Vector3(fan_span, maxf(0.14, fan_thick), 1.0)
+				_impact_mat.set_shader_parameter("is_preview", 1.0)
+				_impact_mat.set_shader_parameter("opacity", 0.62)
+				var pcol: Color = n["color"] if _tool_idx == ToolType.WASHER else (Color(0.35, 0.72, 1.0) if _tool_idx == ToolType.BUCKET else Color(0.95, 0.98, 1.0))
+				_impact_mat.set_shader_parameter("splash_color", pcol)
+
+		if _splash_particles:
+			_splash_particles.global_transform = Transform3D(Basis(right_axis, up_axis, hn), aim_point + hn * 0.03)
+			_splash_particles.emitting = _is_spraying and _tool_idx == ToolType.WASHER
+		if _mist_particles:
+			_mist_particles.global_transform = Transform3D(Basis(right_axis, up_axis, hn), aim_point + hn * 0.06)
+			_mist_particles.emitting = _is_spraying and _tool_idx == ToolType.WASHER
+	else:
+		if _impact_quad:
+			_impact_quad.visible = false
+		if _splash_particles:
+			_splash_particles.emitting = false
+		if _mist_particles:
+			_mist_particles.emitting = false
 
 
 func _perform_spray_casts() -> void:
@@ -147,10 +790,11 @@ func _perform_spray_casts() -> void:
 	var cam_basis := camera.global_transform.basis
 
 	for i in range(ray_count):
-		var offset_x := 0.0
+		var offset := 0.0
 		if ray_count > 1:
-			offset_x = lerpf(-spread_rad, spread_rad, float(i) / float(ray_count - 1))
-		var dir := (cam_basis * Vector3(sin(offset_x), 0.0, -cos(offset_x))).normalized()
+			offset = lerpf(-spread_rad, spread_rad, float(i) / float(ray_count - 1))
+		var local_dir := Vector3(0.0, sin(offset), -cos(offset)) if _fan_vertical else Vector3(sin(offset), 0.0, -cos(offset))
+		var dir := (cam_basis * local_dir).normalized()
 		var query := PhysicsRayQueryParameters3D.create(origin, origin + dir * max_range)
 		query.exclude = [get_rid()]
 		var hit := space.intersect_ray(query)
@@ -162,3 +806,23 @@ func _perform_spray_casts() -> void:
 			var parent := (collider as Node).get_parent()
 			if parent is CleanableSurface:
 				(parent as CleanableSurface).apply_spray(hit["position"], hit["normal"], radius_uv, strength)
+
+
+func _perform_foam_casts() -> void:
+	if camera == null:
+		return
+	var space := get_world_3d().direct_space_state
+	var origin := camera.global_position
+	var cam_basis := camera.global_transform.basis
+	for offset in [-0.04, 0.0, 0.04]:
+		var dir := (cam_basis * Vector3(offset, 0.0, -1.0)).normalized()
+		var query := PhysicsRayQueryParameters3D.create(origin, origin + dir * 7.2)
+		query.exclude = [get_rid()]
+		var hit := space.intersect_ray(query)
+		if hit.is_empty():
+			continue
+		var col: Object = hit["collider"]
+		if col is Node:
+			var parent := (col as Node).get_parent()
+			if parent is CleanableSurface:
+				(parent as CleanableSurface).apply_soap_foam(hit["position"], hit["normal"], 0.095)
