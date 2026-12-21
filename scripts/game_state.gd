@@ -97,10 +97,93 @@ var proc_pool_mode: String = "auto"
 var time_limit: float = 0.0 # 0 = untimed
 var base_pay: int = 250
 
+var _loading_layer: CanvasLayer
+var _loading_title: Label
+var _loading_bar: ProgressBar
+var _loading_active: bool = false
+var _loading_t: float = 0.0
+
 
 func _ready() -> void:
+	process_mode = Node.PROCESS_MODE_ALWAYS
 	load_data()
 	apply_audio_volume()
+	_setup_loading_overlay()
+
+
+func _setup_loading_overlay() -> void:
+	_loading_layer = CanvasLayer.new()
+	_loading_layer.name = "LoadingOverlay"
+	_loading_layer.layer = 100
+	_loading_layer.visible = false
+	add_child(_loading_layer)
+
+	var bg := ColorRect.new()
+	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
+	bg.color = Color(0.06, 0.09, 0.14, 0.98)
+	_loading_layer.add_child(bg)
+
+	var card := VBoxContainer.new()
+	card.set_anchors_preset(Control.PRESET_CENTER)
+	card.offset_left = -260.0
+	card.offset_right = 260.0
+	card.offset_top = -70.0
+	card.offset_bottom = 70.0
+	card.add_theme_constant_override("separation", 16)
+	_loading_layer.add_child(card)
+
+	var brand := Label.new()
+	brand.text = "GRIMEBLAST"
+	brand.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	brand.add_theme_font_size_override("font_size", 36)
+	brand.add_theme_color_override("font_color", Color(0.24, 0.76, 0.98))
+	card.add_child(brand)
+
+	_loading_title = Label.new()
+	_loading_title.text = "Loading..."
+	_loading_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_loading_title.add_theme_font_size_override("font_size", 20)
+	_loading_title.add_theme_color_override("font_color", Color(0.90, 0.95, 1.0))
+	card.add_child(_loading_title)
+
+	_loading_bar = ProgressBar.new()
+	_loading_bar.custom_minimum_size = Vector2(0, 22)
+	_loading_bar.max_value = 100.0
+	_loading_bar.show_percentage = false
+	card.add_child(_loading_bar)
+
+
+func _process(delta: float) -> void:
+	if _loading_active and _loading_bar:
+		_loading_t += delta
+		_loading_bar.value = minf(96.0, 20.0 + _loading_t * 140.0)
+
+
+func _transition_to_scene(scene_path: String, label_txt: String) -> void:
+	if _loading_active:
+		return
+	_loading_active = true
+	_loading_t = 0.0
+	if _loading_title:
+		_loading_title.text = label_txt
+	if _loading_bar:
+		_loading_bar.value = 18.0
+	if _loading_layer:
+		_loading_layer.visible = true
+	get_tree().paused = false
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+
+	# Ensure the loading screen actually paints before heavy scene construction blocks the frame
+	await get_tree().process_frame
+	await get_tree().process_frame
+	get_tree().change_scene_to_file(scene_path)
+	await get_tree().process_frame
+	await get_tree().process_frame
+	if _loading_bar:
+		_loading_bar.value = 100.0
+	if _loading_layer:
+		_loading_layer.visible = false
+	_loading_active = false
 
 
 func apply_audio_volume() -> void:
@@ -164,9 +247,7 @@ func start_fixed_level(level_id: String) -> void:
 			proc_pool_mode = str(lv.get("pool_mode", "auto"))
 			time_limit = float(lv["time_limit"])
 			base_pay = int(lv["base_pay"])
-			get_tree().paused = false
-			Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
-			get_tree().change_scene_to_file(lv["scene"])
+			_transition_to_scene(lv["scene"], "Loading %s..." % current_title)
 			return
 
 
@@ -199,21 +280,21 @@ func start_procedural_level(theme: String, density: float, dirt_level: float, li
 	}
 	current_title = "Procedural %s #%d" % [theme_labels.get(theme, theme), seed_val % 1000]
 	base_pay = int(round(300.0 * density * (0.7 + 0.3 * proc_scale) * (0.75 + 0.25 * dirt_level) * (1.2 if limit_sec > 0.0 else 1.0)))
-	get_tree().paused = false
-	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
-	get_tree().change_scene_to_file("res://scenes/procedural_level.tscn")
+	_transition_to_scene("res://scenes/procedural_level.tscn", "Generating %s..." % current_title)
 
 
 func restart_current_level() -> void:
-	get_tree().paused = false
-	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
-	get_tree().reload_current_scene()
+	var cur := get_tree().current_scene
+	if cur != null and cur.scene_file_path != "":
+		_transition_to_scene(cur.scene_file_path, "Restarting %s..." % current_title)
+	else:
+		get_tree().paused = false
+		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+		get_tree().reload_current_scene()
 
 
 func return_to_menu() -> void:
-	get_tree().paused = false
-	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
-	get_tree().change_scene_to_file("res://scenes/start_menu.tscn")
+	_transition_to_scene("res://scenes/start_menu.tscn", "Returning to Menu...")
 
 
 func calculate_reward(clean_ratio: float, elapsed_sec: float, limit_sec: float, part_count: int) -> Dictionary:

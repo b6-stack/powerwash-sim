@@ -300,8 +300,75 @@ func _spawn_drain_strip(parent: Node3D, pos: Vector3, length: float, segs: int, 
 	for i in range(segs):
 		var offset := -length * 0.5 + seg_len * (float(i) + 0.5)
 		var p := pos + (Vector3(0, 0, offset) if along_z else Vector3(offset, 0, 0))
-		var sz := Vector3(0.32, 0.03, seg_len - 0.03) if along_z else Vector3(seg_len - 0.03, 0.03, 0.32)
-		_add_part(parent, "Drain Grate", p, sz, GRATE, 8, 3, 48, 0.005, 4, 0.02, [], [], false, Vector3.ZERO, 1.8)
+		p.y = maxf(p.y, 0.045)
+		var sz := Vector3(0.34, 0.06, seg_len - 0.03) if along_z else Vector3(seg_len - 0.03, 0.06, 0.34)
+		_add_part(parent, "Drain Grate", p, sz, GRATE, 8, 3, 48, 0.008, 4, 0.02, [], [], false, Vector3.ZERO, 1.8)
+
+
+func _add_boundary_and_horizon(hw: float, z_min: float, z_max: float, theme: String) -> void:
+	## Adds 4 solid invisible StaticBody3D walls to pen the player in, PLUS a 360° ring
+	## of distant horizon-blocking buildings/trees so no level ever ends in an empty drop-off.
+	var cx := 0.0
+	var cz := (z_min + z_max) * 0.5
+	var full_w := hw * 2.0
+	var full_d := z_max - z_min
+
+	var bounds := Node3D.new()
+	bounds.name = "InvisibleBounds"
+	add_child(bounds)
+	var walls_def := [
+		[Vector3(cx, 5.0, z_min + 0.45), Vector3(full_w + 2.0, 12.0, 0.8)],
+		[Vector3(cx, 5.0, z_max - 0.45), Vector3(full_w + 2.0, 12.0, 0.8)],
+		[Vector3(-hw + 0.45, 5.0, cz), Vector3(0.8, 12.0, full_d + 2.0)],
+		[Vector3(hw - 0.45, 5.0, cz), Vector3(0.8, 12.0, full_d + 2.0)],
+	]
+	for wd in walls_def:
+		var sb := StaticBody3D.new()
+		sb.position = wd[0]
+		var cs := CollisionShape3D.new()
+		var bs := BoxShape3D.new()
+		bs.size = wd[1]
+		cs.shape = bs
+		sb.add_child(cs)
+		bounds.add_child(sb)
+
+	# Horizon-blocking skyline / surrounding rooftops / trees outside the walls
+	var horizon := Node3D.new()
+	horizon.name = "HorizonBackdrop"
+	add_child(horizon)
+
+	var bldg_palette: Array[Color]
+	if theme == "city_alley":
+		bldg_palette = [Color(0.30, 0.31, 0.34), Color(0.38, 0.32, 0.30), Color(0.26, 0.29, 0.33), Color(0.35, 0.34, 0.32)]
+	elif theme == "office_courtyard":
+		bldg_palette = [Color(0.42, 0.50, 0.58), Color(0.52, 0.56, 0.60), Color(0.38, 0.46, 0.54), Color(0.60, 0.62, 0.64)]
+	elif theme == "restaurant_exterior":
+		bldg_palette = [Color(0.58, 0.48, 0.42), Color(0.54, 0.50, 0.46), Color(0.46, 0.40, 0.38), Color(0.62, 0.54, 0.46)]
+	else:
+		bldg_palette = [Color(0.44, 0.50, 0.46), Color(0.52, 0.56, 0.50), Color(0.38, 0.46, 0.36), Color(0.58, 0.54, 0.48)]
+
+	# Surrounding outer ground skirt so zero void shows between walls and skyline
+	_add_decor_box(horizon, Vector3(0, -0.30, cz), Vector3(full_w + 56.0, 0.4, full_d + 56.0), Color(0.30, 0.34, 0.30), 0.96)
+
+	var dist := 6.5
+	var sides := [
+		# [start_x, start_z, step_x, step_z, count, depth_x, depth_z]
+		[-hw - 10.0, z_min - dist - 6.0, 7.5, 0.0, int(ceil((full_w + 26.0) / 7.5)), 7.0, 7.5],
+		[-hw - 10.0, z_max + dist + 3.0, 7.5, 0.0, int(ceil((full_w + 26.0) / 7.5)), 7.0, 7.5],
+		[-hw - dist - 3.0, z_min - 4.0, 0.0, 7.5, int(ceil((full_d + 16.0) / 7.5)), 7.5, 7.0],
+		[hw + dist + 3.0, z_min - 4.0, 0.0, 7.5, int(ceil((full_d + 16.0) / 7.5)), 7.5, 7.0],
+	]
+	var bi := 0
+	for s in sides:
+		for i in range(int(s[4])):
+			var bx: float = float(s[0]) + float(s[2]) * float(i)
+			var bz: float = float(s[1]) + float(s[3]) * float(i)
+			var bh := 9.0 + float((bi * 37) % 10) * 1.1 if theme != "backyard" else 5.5 + float((bi * 29) % 5) * 0.9
+			var bcol := bldg_palette[bi % bldg_palette.size()]
+			_add_decor_box(horizon, Vector3(bx, bh * 0.5 - 0.2, bz), Vector3(float(s[5]), bh, float(s[6])), bcol, 0.88)
+			if theme == "backyard" and bi % 2 == 0:
+				_add_decor_cyl(horizon, Vector3(bx + 1.5, 3.8, bz + (3.8 if bz < cz else -3.8)), 0.0, 2.2, 4.4, Color(0.22, 0.38, 0.22), 0.92)
+			bi += 1
 
 
 func _spawn_downspout(parent: Node3D, x: float, z_wall: float, height: float) -> void:
@@ -335,22 +402,22 @@ func _spawn_inground_pool(parent: Node3D, pos: Vector3) -> void:
 
 	var pw := 6.2
 	var pd := 4.0
-	# Ceramic mosaic tile perimeter & coping rim (style 11 = PoolTile!)
-	_add_part(p, "Pool Deck N", Vector3(0, 0.06, -pd * 0.5 - 0.55), Vector3(pw + 2.2, 0.10, 1.1), Color(0.84, 0.82, 0.78), 1, 3, 80, 0.02)
-	_add_part(p, "Pool Deck S", Vector3(0, 0.06, pd * 0.5 + 0.55), Vector3(pw + 2.2, 0.10, 1.1), Color(0.84, 0.82, 0.78), 1, 3, 80, 0.02)
-	_add_part(p, "Pool Deck W", Vector3(-pw * 0.5 - 0.55, 0.06, 0), Vector3(1.1, 0.10, pd), Color(0.84, 0.82, 0.78), 1, 3, 72, 0.02)
-	_add_part(p, "Pool Deck E", Vector3(pw * 0.5 + 0.55, 0.06, 0), Vector3(1.1, 0.10, pd), Color(0.84, 0.82, 0.78), 1, 3, 72, 0.02)
+	# Raised surround deck (top = 0.15) with recessed water (top = 0.11) for zero Z-fighting!
+	_add_part(p, "Pool Deck N", Vector3(0, 0.08, -pd * 0.5 - 0.55), Vector3(pw + 2.2, 0.14, 1.1), Color(0.84, 0.82, 0.78), 1, 3, 80, 0.02)
+	_add_part(p, "Pool Deck S", Vector3(0, 0.08, pd * 0.5 + 0.55), Vector3(pw + 2.2, 0.14, 1.1), Color(0.84, 0.82, 0.78), 1, 3, 80, 0.02)
+	_add_part(p, "Pool Deck W", Vector3(-pw * 0.5 - 0.55, 0.08, 0), Vector3(1.1, 0.14, pd), Color(0.84, 0.82, 0.78), 1, 3, 72, 0.02)
+	_add_part(p, "Pool Deck E", Vector3(pw * 0.5 + 0.55, 0.08, 0), Vector3(1.1, 0.14, pd), Color(0.84, 0.82, 0.78), 1, 3, 72, 0.02)
 
-	# Glossy aqua ceramic mosaic inner waterline bands
+	# Glossy aqua ceramic mosaic coping rim (top = 0.23)
 	var aqua_tile := Color(0.30, 0.74, 0.88)
-	_add_part(p, "Pool Coping N", Vector3(0, 0.13, -pd * 0.5 - 0.14), Vector3(pw + 0.56, 0.12, 0.30), aqua_tile, 11, 3, 64, 0.02)
-	_add_part(p, "Pool Coping S", Vector3(0, 0.13, pd * 0.5 + 0.14), Vector3(pw + 0.56, 0.12, 0.30), aqua_tile, 11, 3, 64, 0.02)
-	_add_part(p, "Pool Coping W", Vector3(-pw * 0.5 - 0.14, 0.13, 0), Vector3(0.30, 0.12, pd), aqua_tile, 11, 3, 64, 0.02)
-	_add_part(p, "Pool Coping E", Vector3(pw * 0.5 + 0.14, 0.13, 0), Vector3(0.30, 0.12, pd), aqua_tile, 11, 3, 64, 0.02)
+	_add_part(p, "Pool Coping N", Vector3(0, 0.17, -pd * 0.5 - 0.14), Vector3(pw + 0.56, 0.12, 0.30), aqua_tile, 11, 3, 64, 0.02)
+	_add_part(p, "Pool Coping S", Vector3(0, 0.17, pd * 0.5 + 0.14), Vector3(pw + 0.56, 0.12, 0.30), aqua_tile, 11, 3, 64, 0.02)
+	_add_part(p, "Pool Coping W", Vector3(-pw * 0.5 - 0.14, 0.17, 0), Vector3(0.30, 0.12, pd), aqua_tile, 11, 3, 64, 0.02)
+	_add_part(p, "Pool Coping E", Vector3(pw * 0.5 + 0.14, 0.17, 0), Vector3(0.30, 0.12, pd), aqua_tile, 11, 3, 64, 0.02)
 
-	# Water surface + deep turquoise floor sheen (opaque/low-roughness for zero Metal NaN/artifact!)
-	_add_decor_box(p, Vector3(0, 0.095, 0), Vector3(pw - 0.02, 0.04, pd - 0.02), Color(0.14, 0.62, 0.80), 0.08, 0.15)
-	_add_decor_box(p, Vector3(-pw * 0.5 + 0.45, 0.105, -pd * 0.5 + 0.7), Vector3(0.85, 0.04, 1.3), Color(0.28, 0.76, 0.90), 0.12)
+	# Opaque glossy water surface cleanly recessed inside coping (top = 0.11, well below 0.15/0.23)
+	_add_decor_box(p, Vector3(0, 0.09, 0), Vector3(pw - 0.04, 0.04, pd - 0.04), Color(0.14, 0.62, 0.80), 0.08, 0.15)
+	_add_decor_box(p, Vector3(-pw * 0.5 + 0.45, 0.12, -pd * 0.5 + 0.7), Vector3(0.85, 0.03, 1.3), Color(0.28, 0.76, 0.90), 0.14)
 
 	# Stainless steel pool ladder (two rails + curved handles + 3 rungs)
 	var lx := pw * 0.5 - 0.38
@@ -403,7 +470,7 @@ func _spawn_jacuzzi(parent: Node3D, pos: Vector3) -> void:
 	_add_part(j, "Spa Base Trim", Vector3(0, 0.06, 0), Vector3(2.36, 0.10, 2.36), WOOD_DARK, 3, 3, 56, 0.015)
 	_add_part(j, "Spa Cedar Skirt", Vector3(0, 0.50, 0), Vector3(2.26, 0.82, 2.26), WOOD, 3, 4, 80, 0.015, 5, 0.018)
 	_add_part(j, "Spa Rim Coping", Vector3(0, 0.96, 0), Vector3(2.42, 0.12, 2.42), Color(0.28, 0.26, 0.24), 4, 3, 64, 0.03)
-	_add_decor_box(j, Vector3(0, 0.975, 0), Vector3(1.96, 0.11, 1.96), Color(0.18, 0.76, 0.88), 0.08, 0.12, Color(0.14, 0.58, 0.74), 0.45)
+	_add_decor_box(j, Vector3(0, 1.055, 0), Vector3(1.94, 0.06, 1.94), Color(0.18, 0.76, 0.88), 0.08, 0.12, Color(0.14, 0.58, 0.74), 0.45)
 	# 2-tier wooden entry steps
 	_add_part(j, "Spa Step Top", Vector3(0, 0.42, 1.38), Vector3(1.18, 0.08, 0.36), WOOD, 3, 3, 40, 0.012)
 	_add_part(j, "Spa Step Low", Vector3(0, 0.20, 1.70), Vector3(1.18, 0.08, 0.36), WOOD_DARK, 3, 3, 40, 0.012)
@@ -431,7 +498,12 @@ func _build_office_courtyard(player_node: Node3D) -> void:
 	_add_part(self, "Office Column MidL", Vector3(-2.6, 2.2, fz), Vector3(0.9, 4.4, 0.55), CONCRETE, 4, 3, 64, 0.03)
 	_add_part(self, "Office Column MidR", Vector3(2.6, 2.2, fz), Vector3(0.9, 4.4, 0.55), CONCRETE, 4, 3, 64, 0.03)
 	_add_part(self, "Office Column R", Vector3(6.4, 2.2, fz), Vector3(2.2, 4.4, 0.55), CONCRETE, 4, 3, 80, 0.03)
-	_add_part(self, "Office Header", Vector3(0, 3.85, fz + 0.05), Vector3(15.2, 1.15, 0.65), CONCRETE_DARK, 4, 3, 96, 0.03)
+	# Seamless side wing walls extending to perimeter walls when _scale > 1.0!
+	var wing_span := maxf(0.0, (fw * 0.5) - 7.5)
+	if wing_span > 0.1:
+		_add_part(self, "Office Wing Wall L", Vector3(-7.5 - wing_span * 0.5, 2.2, fz), Vector3(wing_span + 0.2, 4.4, 0.55), CONCRETE, 4, 3, 80, 0.03)
+		_add_part(self, "Office Wing Wall R", Vector3(7.5 + wing_span * 0.5, 2.2, fz), Vector3(wing_span + 0.2, 4.4, 0.55), CONCRETE, 4, 3, 80, 0.03)
+	_add_part(self, "Office Header", Vector3(0, 3.85, fz + 0.05), Vector3(fw + 0.6, 1.15, 0.65), CONCRETE_DARK, 4, 3, 96, 0.03)
 	_add_part(self, "Office Canopy", Vector3(0, 3.22, fz + 0.95), Vector3(6.2, 0.16, 1.85), METAL, 5, 3, 80, 0.02)
 	_add_part(self, "Office Gutter", Vector3(0, 3.24, fz + 1.86), Vector3(6.3, 0.12, 0.14), METAL_LIGHT, 5, 3, 56, 0.015)
 
@@ -473,15 +545,15 @@ func _build_office_courtyard(player_node: Node3D) -> void:
 	_add_part(self, "South Wall", Vector3(0, 1.35, south_z), Vector3(fw + 0.4, 2.7, 0.42), CONCRETE, 4, 3, 128, 0.03)
 	_add_part(self, "South Coping", Vector3(0, 2.76, south_z), Vector3(fw + 0.5, 0.12, 0.54), STONE_LIGHT, 4, 3, 96, 0.025)
 
-	# Central Tiered Fountain
+	# Central Tiered Fountain (non-overlapping vertical spacing + opaque glossy water = zero flicker!)
 	var fnt := Node3D.new()
 	fnt.position = Vector3(0, 0, 1.6)
 	add_child(fnt)
 	_reserve(0, 1.6, 1.8, 1.8)
-	_add_part(fnt, "Fountain Base Curb", Vector3(0, 0.22, 0), Vector3.ZERO, STONE, 4, 2, 72, 0.0, 4, 0.02, [1.55, 1.62, 0.43, 12])
-	_add_part(fnt, "Fountain Pedestal", Vector3(0, 0.40, 0), Vector3.ZERO, STONE_LIGHT, 4, 5, 56, 0.0, 4, 0.02, [], [FOUNTAIN_BASE, 14])
-	_add_part(fnt, "Fountain Basin", Vector3(0, 1.15, 0), Vector3.ZERO, STONE_LIGHT, 4, 5, 64, 0.0, 4, 0.02, [], [FOUNTAIN_BOWL, 16])
-	_add_decor_cyl(fnt, Vector3(0, 0.44, 0), 1.38, 1.38, 0.03, Color(0.28, 0.72, 0.88), 0.06, 0.0, Color.BLACK, 0.0, 0.76)
+	_add_part(fnt, "Fountain Base Curb", Vector3(0, 0.22, 0), Vector3.ZERO, STONE, 4, 2, 72, 0.0, 4, 0.02, [1.55, 1.62, 0.42, 12])
+	_add_decor_cyl(fnt, Vector3(0, 0.465, 0), 1.44, 1.44, 0.06, Color(0.20, 0.68, 0.86), 0.06, 0.14)
+	_add_part(fnt, "Fountain Pedestal", Vector3(0, 0.495, 0), Vector3.ZERO, STONE_LIGHT, 4, 5, 56, 0.0, 4, 0.02, [], [FOUNTAIN_BASE, 14])
+	_add_part(fnt, "Fountain Basin", Vector3(0, 1.24, 0), Vector3.ZERO, STONE_LIGHT, 4, 5, 64, 0.0, 4, 0.02, [], [FOUNTAIN_BOWL, 16])
 
 	# Articulated Bike Rack (West side)
 	var br := Node3D.new()
@@ -533,6 +605,7 @@ func _build_office_courtyard(player_node: Node3D) -> void:
 	if player_node:
 		player_node.position = Vector3(0.0, 0.95, minf(south_z - 2.0, 7.6))
 		player_node.rotation.y = 0.0
+	_add_boundary_and_horizon(hw, -4.0, south_z, "office_courtyard")
 
 
 # ─── Theme 2: Enclosed City Service Alley (Cones & Barricades!) ───────────────
@@ -638,6 +711,7 @@ func _build_city_alley(player_node: Node3D) -> void:
 	if player_node:
 		player_node.position = Vector3(0.0, 0.95, 5.8)
 		player_node.rotation.y = 0.0
+	_add_boundary_and_horizon(4.4, north_z, south_z, "city_alley")
 
 
 # ─── Theme 3: Bistro / Restaurant Exterior ────────────────────────────────────
@@ -663,7 +737,11 @@ func _build_restaurant_exterior(player_node: Node3D) -> void:
 	_add_part(self, "Store Pier MidL", Vector3(-1.55, 1.85, fz), Vector3(0.9, 3.7, 0.42), BRICK, 2, 3, 56, 0.02)
 	_add_part(self, "Store Pier MidR", Vector3(1.55, 1.85, fz), Vector3(0.9, 3.7, 0.42), BRICK, 2, 3, 56, 0.02)
 	_add_part(self, "Store Pier FarR", Vector3(6.4, 1.85, fz), Vector3(1.2, 3.7, 0.42), BRICK, 2, 3, 64, 0.02)
-	_add_part(self, "Store Header", Vector3(0, 3.15, fz), Vector3(14.2, 1.15, 0.44), STONE_LIGHT, 4, 3, 96, 0.02)
+	var r_wing := maxf(0.0, hw - 7.0)
+	if r_wing > 0.1:
+		_add_part(self, "Store Wing L", Vector3(-7.0 - r_wing * 0.5, 1.85, fz), Vector3(r_wing + 0.2, 3.7, 0.42), BRICK, 2, 3, 72, 0.02)
+		_add_part(self, "Store Wing R", Vector3(7.0 + r_wing * 0.5, 1.85, fz), Vector3(r_wing + 0.2, 3.7, 0.42), BRICK, 2, 3, 72, 0.02)
+	_add_part(self, "Store Header", Vector3(0, 3.15, fz), Vector3(fw + 0.4, 1.15, 0.44), STONE_LIGHT, 4, 3, 96, 0.02)
 
 	# Striped Canvas Awning across the storefront!
 	for i in range(10):
@@ -744,6 +822,7 @@ func _build_restaurant_exterior(player_node: Node3D) -> void:
 	if player_node:
 		player_node.position = Vector3(0.0, 0.95, 5.9)
 		player_node.rotation.y = 0.0
+	_add_boundary_and_horizon(hw, fz, south_z, "restaurant_exterior")
 
 
 # ─── Theme 4: Procedural Backyard Estate (with Pools & Jacuzzis!) ─────────────
@@ -820,3 +899,4 @@ func _build_procedural_backyard(player_node: Node3D) -> void:
 	if player_node:
 		player_node.position = Vector3(0.0, 0.95, minf(south_z - 2.0, 9.2))
 		player_node.rotation.y = 0.0
+	_add_boundary_and_horizon(hw, -3.0, south_z, "backyard")

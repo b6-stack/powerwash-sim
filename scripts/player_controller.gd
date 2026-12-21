@@ -16,10 +16,10 @@ enum ToolType { WASHER = 0, BUCKET = 1, FOAM = 2 }
 const TOOL_NAMES := ["Pressure Washer", "Water Bucket", "Soap Foam"]
 
 const NOZZLES := [
-	{"name": "0° Pinpoint", "radius_uv": 0.022, "strength": 0.95, "spread_deg": 0.6, "rays": 1, "range": 10.5, "tightness": 0.96, "pitch_hz": 1.45, "color": Color(0.95, 0.28, 0.24)},
-	{"name": "15° Narrow", "radius_uv": 0.036, "strength": 0.68, "spread_deg": 3.0, "rays": 3, "range": 9.0, "tightness": 0.72, "pitch_hz": 1.18, "color": Color(0.96, 0.78, 0.20)},
-	{"name": "25° Medium", "radius_uv": 0.052, "strength": 0.48, "spread_deg": 5.5, "rays": 5, "range": 8.0, "tightness": 0.48, "pitch_hz": 0.96, "color": Color(0.28, 0.84, 0.42)},
-	{"name": "40° Wide", "radius_uv": 0.074, "strength": 0.34, "spread_deg": 9.0, "rays": 7, "range": 6.8, "tightness": 0.22, "pitch_hz": 0.76, "color": Color(0.92, 0.95, 0.98)},
+	{"name": "0° Pinpoint", "radius_uv": 0.011, "strength": 0.98, "spread_deg": 0.4, "rays": 1, "range": 10.5, "tightness": 0.96, "pitch_hz": 1.45, "color": Color(0.95, 0.28, 0.24)},
+	{"name": "15° Narrow", "radius_uv": 0.016, "strength": 0.78, "spread_deg": 1.6, "rays": 3, "range": 9.0, "tightness": 0.76, "pitch_hz": 1.18, "color": Color(0.96, 0.78, 0.20)},
+	{"name": "25° Medium", "radius_uv": 0.022, "strength": 0.56, "spread_deg": 2.8, "rays": 4, "range": 8.0, "tightness": 0.54, "pitch_hz": 0.96, "color": Color(0.28, 0.84, 0.42)},
+	{"name": "40° Wide", "radius_uv": 0.032, "strength": 0.38, "spread_deg": 4.8, "rays": 5, "range": 6.8, "tightness": 0.28, "pitch_hz": 0.76, "color": Color(0.92, 0.95, 0.98)},
 ]
 
 @export var move_speed: float = 4.2
@@ -450,7 +450,7 @@ func _throw_bucket_slosh() -> void:
 		if col is Node:
 			var parent := (col as Node).get_parent()
 			if parent is CleanableSurface:
-				(parent as CleanableSurface).apply_bucket_slosh(hit["position"], hit["normal"], 0.14)
+				(parent as CleanableSurface).apply_bucket_slosh(hit["position"], hit["normal"], 0.105)
 
 
 func cycle_nozzle(step: int = 1) -> void:
@@ -837,4 +837,4 @@ func _perform_foam_casts() -> void:
 		if col is Node:
 			var parent := (col as Node).get_parent()
 			if parent is CleanableSurface:
-				(parent as CleanableSurface).apply_soap_foam(hit["position"], hit["normal"], 0.095)
+				(parent as CleanableSurface).apply_soap_foam(hit["position"], hit["normal"], 0.055)
