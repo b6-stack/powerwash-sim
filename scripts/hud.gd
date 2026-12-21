@@ -410,6 +410,8 @@ func _update_bot_button() -> void:
 	_bot_button.modulate = Color(0.55, 0.96, 0.68) if on else Color(1.0, 1.0, 1.0)
 	if _bot_queue_label and not on:
 		_bot_queue_label.visible = false
+	if on and _target_label:
+		_target_label.visible = false
 
 
 func _on_bot_status_changed(current_name: String, cur_ratio: float, next_list: String) -> void:
@@ -746,7 +748,11 @@ func _on_fan_changed(is_vertical: bool) -> void:
 func _on_target_changed(surface_name: String, ratio: float, in_range: bool) -> void:
 	if _target_label == null:
 		return
-	if in_range and surface_name != "":
+	var hide_target := false
+	if has_node("/root/GameState"):
+		var gs = get_node("/root/GameState")
+		hide_target = (not bool(gs.show_target_hud)) or bool(gs.bot_active)
+	if not hide_target and in_range and surface_name != "":
 		_target_label.visible = true
 		if _vision_mode > 0:
 			var rem_pct := maxf(0.0, (1.0 - ratio) * 100.0)

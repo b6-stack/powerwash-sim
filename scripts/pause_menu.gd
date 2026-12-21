@@ -160,6 +160,11 @@ func _build_ui() -> void:
 	inv.button_pressed = gs.invert_y
 	inv.toggled.connect(func(on): gs.set_option_invert_y(on))
 	_options_box.add_child(inv)
+	var tgt := CheckBox.new()
+	tgt.text = "Show Target % Readout (auto-off in Bot)"
+	tgt.button_pressed = bool(gs.show_target_hud)
+	tgt.toggled.connect(func(on): gs.set_option_show_target_hud(on))
+	_options_box.add_child(tgt)
 	_add_btn(_options_box, "Back", func():
 		_options_box.visible = false
 		_main_box.visible = true

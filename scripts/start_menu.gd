@@ -574,6 +574,14 @@ func _build_options_tab() -> void:
 	form.add_child(_vision_pal_opt)
 	form.add_child(_mk_label(""))
 
+	form.add_child(_mk_label("Target % Readout:"))
+	var tgt_chk := CheckBox.new()
+	tgt_chk.button_pressed = bool(gs.show_target_hud)
+	tgt_chk.text = "Show object % below crosshair (auto-off during Bot)"
+	tgt_chk.toggled.connect(func(on): gs.set_option_show_target_hud(on))
+	form.add_child(tgt_chk)
+	form.add_child(_mk_label(""))
+
 
 func _mk_label(txt: String) -> Label:
 	var l := Label.new()

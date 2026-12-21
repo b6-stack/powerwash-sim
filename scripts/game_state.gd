@@ -3,7 +3,7 @@ extends Node
 ## Global game state, persistent options, bankroll, scoring, and job configuration.
 
 const SAVE_PATH := "user://powerwash_save.cfg"
-const APP_VERSION := "v0.9.11"
+const APP_VERSION := "v0.9.12"
 
 const VISION_PALETTES := [
 	{
@@ -171,6 +171,7 @@ var move_speed: float = 4.2
 var invert_y: bool = false
 var touch_controls_mode: int = 0 # 0: Auto, 1: Always On, 2: Off
 var vision_palette: int = 0 # 0: Soft Blue, 1: Mint Sage, 2: Warm Sand
+var show_target_hud: bool = true # Option to toggle crosshair target % readout (auto-hidden when Bot is active)
 
 # Active job configuration
 var mode: String = "fixed" # "fixed" | "procedural"
@@ -320,6 +321,12 @@ func set_option_touch_mode(m: int) -> void:
 
 func set_option_vision_palette(idx: int) -> void:
 	vision_palette = posmod(idx, VISION_PALETTES.size())
+	settings_changed.emit()
+	save_data()
+
+
+func set_option_show_target_hud(val: bool) -> void:
+	show_target_hud = val
 	settings_changed.emit()
 	save_data()
 
@@ -578,6 +585,7 @@ func save_data() -> void:
 	cfg.set_value("options", "invert_y", invert_y)
 	cfg.set_value("options", "touch_controls_mode", touch_controls_mode)
 	cfg.set_value("options", "vision_palette", vision_palette)
+	cfg.set_value("options", "show_target_hud", show_target_hud)
 	cfg.save(SAVE_PATH)
 
 
@@ -597,3 +605,4 @@ func load_data() -> void:
 	invert_y = bool(cfg.get_value("options", "invert_y", false))
 	touch_controls_mode = int(cfg.get_value("options", "touch_controls_mode", 0))
 	vision_palette = clampi(int(cfg.get_value("options", "vision_palette", 0)), 0, VISION_PALETTES.size() - 1)
+	show_target_hud = bool(cfg.get_value("options", "show_target_hud", true))

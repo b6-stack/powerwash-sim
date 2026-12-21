@@ -83,6 +83,7 @@ var _bot_hud_t: float = 0.0
 var _bot_aim_pos: Vector3 = Vector3.ZERO
 var _bot_aim_inited: bool = false
 var _bot_vel: Vector3 = Vector3.ZERO
+var _bot_spray_hold_t: float = 0.0
 
 # Dynamic spray VFX nodes
 var _jet_mesh_inst: MeshInstance3D
@@ -1099,17 +1100,17 @@ func _step_bot(delta: float) -> void:
 	var obj_rad: float = float(binfo["radius"])
 	var is_huge_surface: bool = obj_rad > 4.5
 
-	# Smoothly glide the aim point toward the real dirty patch (eliminates snap-jerking!)
-	var aim_blend := 1.0 - exp(-2.4 * speed_mult * delta)
+	# Aimbot-ish silky tracking directly onto the row-sweep dirty point (critically damped, zero overshoot!)
+	var aim_blend := 1.0 - exp(-5.8 * speed_mult * delta)
 	_bot_aim_pos = _bot_aim_pos.lerp(_bot_target_pos, aim_blend)
 
-	# Calm camera-relative sweeping motion (near-zero wobble on precision & lawn-mower lane passes!)
+	# Ultra-subtle smooth glide (no jittery wobble!)
 	var cam_right := camera.global_transform.basis.x if camera else global_transform.basis.x
 	var cam_up := camera.global_transform.basis.y if camera else Vector3.UP
 	var precision := (desired_nozzle <= 1) or _bot_stall_t >= 2.5
-	var sx := 0.04 if precision else 0.16
-	var sy := 0.02 if precision else 0.07
-	var sweep_off := cam_right * (sin(_bot_sweep_t * (1.6 if precision else 1.05)) * sx) + cam_up * (cos(_bot_sweep_t * 0.78) * sy)
+	var sx := 0.0 if precision else 0.06
+	var sy := 0.0
+	var sweep_off := cam_right * (sin(_bot_sweep_t * 1.1) * sx) + cam_up * sy
 	var aim_pt := _bot_aim_pos + sweep_off
 	var to_tgt := aim_pt - eye
 	var dist := to_tgt.length()
@@ -1117,8 +1118,8 @@ func _step_bot(delta: float) -> void:
 	var target_yaw := atan2(-to_tgt.x, -to_tgt.z)
 	var target_pitch := clampf(atan2(to_tgt.y, maxf(0.05, horiz)), -1.12, 1.02)
 
-	# Silky frame-rate-independent exponential camera turning
-	var rot_blend := 1.0 - exp(-2.8 * speed_mult * delta)
+	# Silky, snappy aimbot camera lock
+	var rot_blend := 1.0 - exp(-6.8 * speed_mult * delta)
 	_yaw = lerp_angle(_yaw, target_yaw, rot_blend)
 	_pitch = lerpf(_pitch, target_pitch, rot_blend)
 	rotation.y = _yaw
@@ -1184,23 +1185,17 @@ func _step_bot(delta: float) -> void:
 
 	_update_aim_and_fx(delta)
 
-	# Pro Trigger Discipline: probe straight down the crosshair and ONLY spray if actually hitting DIRTY grime!
+	# Smooth Continuous Stream with Hysteresis: turns ON promptly when locked on a dirty target,
+	# and stays smoothly ON across small clean gaps while working the object (no choppy flickering!).
 	var max_r: float = float(NOZZLES[_nozzle_idx]["range"]) + (float(get_node("/root/GameState").get_washer_range_bonus()) if has_node("/root/GameState") else 0.0)
-	var should_spray: bool = false
 	var cam_fwd := -camera.global_transform.basis.z if camera else -global_transform.basis.z
 	var aim_dot := cam_fwd.dot(to_tgt.normalized()) if dist > 0.05 else 1.0
-	if aim_dot >= 0.90 and dist <= max_r + 0.5 and get_world_3d() != null and camera != null:
-		var p_query := PhysicsRayQueryParameters3D.create(camera.global_position, camera.global_position + cam_fwd * max_r)
-		p_query.collision_mask = 1
-		p_query.exclude = [get_rid()]
-		var p_hit := get_world_3d().direct_space_state.intersect_ray(p_query)
-		if not p_hit.is_empty():
-			var p_col: Object = p_hit["collider"]
-			if p_col is Node:
-				var p_surf := (p_col as Node).get_parent() as CleanableSurface
-				if p_surf != null and not p_surf.is_completed:
-					var probe_rad := float(NOZZLES[_nozzle_idx]["world_radius"]) * 1.15
-					should_spray = p_surf.is_world_point_dirty(p_hit["position"], p_hit["normal"], probe_rad)
+	var locked_on: bool = (aim_dot >= 0.90 and dist <= max_r + 0.5 and _bot_target != null and not _bot_target.is_completed)
+	if locked_on:
+		_bot_spray_hold_t = 0.75
+	else:
+		_bot_spray_hold_t = maxf(0.0, _bot_spray_hold_t - delta)
+	var should_spray: bool = (aim_dot >= 0.80 and dist <= max_r + 0.7 and _bot_spray_hold_t > 0.0)
 	if should_spray != _is_spraying:
 		set_spraying(should_spray)
 	if _is_spraying:
