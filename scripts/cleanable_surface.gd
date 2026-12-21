@@ -44,6 +44,7 @@ var is_completed: bool = false
 var _mask_image: Image
 var _mask_texture: ImageTexture
 var _shader_mat: ShaderMaterial
+var _vision_mat: ShaderMaterial
 var _mdt: MeshDataTool
 var _tri_count: int = 0
 var _dirty_tex: bool = false
@@ -56,8 +57,18 @@ var _vision_mode: int = 0
 
 func set_vision_mode(mode: int) -> void:
 	_vision_mode = mode
-	if _shader_mat:
-		_shader_mat.set_shader_parameter("vision_mode", float(mode))
+	if mode <= 0:
+		if _shader_mat:
+			material_override = _shader_mat
+		return
+	if _vision_mat == null:
+		_vision_mat = ShaderMaterial.new()
+		_vision_mat.shader = preload("res://shaders/cleanable_vision.gdshader")
+		_vision_mat.set_shader_parameter("mask_tex", _mask_texture)
+		_vision_mat.set_shader_parameter("is_glass", 1.0 if is_glass else 0.0)
+	_vision_mat.set_shader_parameter("vision_mode", float(mode))
+	_vision_mat.set_shader_parameter("is_completed", 1.0 if is_completed else 0.0)
+	material_override = _vision_mat
 
 
 func _ready() -> void:
@@ -143,7 +154,6 @@ func _setup_mask_and_material() -> void:
 	_shader_mat.set_shader_parameter("grime_accent", grime_accent)
 	_shader_mat.set_shader_parameter("uv_scale", uv_scale)
 	_shader_mat.set_shader_parameter("surface_style", surface_style)
-	_shader_mat.set_shader_parameter("vision_mode", float(_vision_mode))
 	if not is_glass and STYLE_TEX_MAP.has(surface_style):
 		var paths: Array = STYLE_TEX_MAP[surface_style]
 		var a_tex: Texture2D = _get_cached_tex(paths[0])
@@ -152,7 +162,10 @@ func _setup_mask_and_material() -> void:
 			_shader_mat.set_shader_parameter("detail_tex", a_tex)
 			_shader_mat.set_shader_parameter("detail_normal", n_tex)
 			_shader_mat.set_shader_parameter("use_detail_tex", 1.0)
-	material_override = _shader_mat
+	if _vision_mode > 0:
+		set_vision_mode(_vision_mode)
+	else:
+		material_override = _shader_mat
 
 
 static func _get_cached_tex(path: String) -> Texture2D:
@@ -577,6 +590,8 @@ func _complete_surface() -> void:
 	_dirty_tex = false
 	_cleaned_count = _total_pixels
 	_flash_timer = 1.0
+	if _vision_mat:
+		_vision_mat.set_shader_parameter("is_completed", 1.0)
 	progress_changed.emit(surface_title, 1.0)
 	completed.emit(surface_title)
 

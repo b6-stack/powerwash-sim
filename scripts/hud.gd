@@ -326,7 +326,7 @@ func set_vision_mode(mode: int) -> void:
 		if _vision_mode > 0:
 			env.adjustment_enabled = true
 			env.adjustment_saturation = 0.0
-			env.adjustment_brightness = 0.48 if _vision_mode == 1 else 0.28
+			env.adjustment_brightness = 0.24 if _vision_mode == 1 else 0.18
 			env.adjustment_contrast = 1.25
 		else:
 			env.adjustment_enabled = _orig_adj_enabled
@@ -545,7 +545,13 @@ func _on_target_changed(surface_name: String, ratio: float, in_range: bool) -> v
 		return
 	if in_range and surface_name != "":
 		_target_label.visible = true
-		_target_label.text = "%s — %.0f%%" % [surface_name, ratio * 100.0]
+		if _vision_mode > 0:
+			var rem_pct := maxf(0.0, (1.0 - ratio) * 100.0)
+			_target_label.text = "%s — %.0f%% LEFT" % [surface_name, rem_pct]
+			_target_label.add_theme_color_override("font_color", Color(1.0, 0.85, 0.35) if rem_pct > 0.5 else Color(0.55, 0.95, 0.65))
+		else:
+			_target_label.text = "%s — %.0f%%" % [surface_name, ratio * 100.0]
+			_target_label.add_theme_color_override("font_color", Color(0.95, 0.98, 1.0, 0.92))
 	else:
 		_target_label.visible = false
 	var ch := get_node_or_null("Crosshair") as ColorRect
