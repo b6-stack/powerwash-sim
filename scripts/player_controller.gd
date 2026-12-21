@@ -93,7 +93,9 @@ var _bot_ring_goal_slot: int = -1
 var _bot_ring_path: Array[int] = [] # Navigable arc waypoints from current slot to goal slot
 var _bot_facing_dirty: bool = true
 var _bot_view_stall_t: float = 0.0
+var _bot_transit_t: float = 0.0
 var _bot_orbit_moving: bool = false
+var _bot_wall_norm: Vector3 = Vector3.ZERO
 var _bot_probe_sphere: SphereShape3D
 
 # Dynamic spray VFX nodes
@@ -1077,19 +1079,36 @@ func _step_bot(delta: float) -> void:
 			if _bot_target != null:
 				var nb := _bot_target.get_world_bounds_info()
 				var nsz: Vector3 = nb["size"]
-				var nis_floor: bool = (nsz.y <= 0.25 and maxf(nsz.x, nsz.z) >= 2.0)
-				if float(nb["radius"]) <= 4.5 and not nis_floor:
+				var n_is_floor: bool = _bot_is_floor_surface(_bot_target, nsz)
+				var n_is_wall: bool = _bot_is_wall_surface(_bot_target, nsz)
+				if not n_is_floor and not n_is_wall and float(nb["radius"]) <= 4.5:
 					_build_bot_ring_map(_bot_target)
 					_plan_next_ring_view(_bot_target)
+				# Wide horizontal fan for Walls/Floors/Wide Props; Vertical fan for tall skinny posts/legs/poles!
+				var is_tall_thin: bool = (nsz.y >= maxf(nsz.x, nsz.z) * 1.8 and nsz.y >= 0.35)
+				var want_v: bool = is_tall_thin
+				if _fan_vertical != want_v:
+					_fan_vertical = want_v
+					_apply_nozzle_visuals()
+					fan_orientation_changed.emit(_fan_vertical)
+				if n_is_floor or n_is_wall:
+					_bot_wall_norm = Vector3.ZERO
+					if n_is_wall:
+						var sw := _bot_target.get_dirty_face_samples(6)
+						if not sw.is_empty():
+							var wn: Vector3 = sw[0]["normal"]
+							wn.y = 0.0
+							if wn.length_squared() > 0.01:
+								_bot_wall_norm = wn.normalized()
 		if _bot_target != null:
 			var eye_q := camera.global_position if camera else global_position
-			var view_res := _bot_target.get_dirty_point_from_view(eye_q)
+			var view_res := _bot_target.get_dirty_point_from_view(eye_q, true, get_rid())
 			_bot_facing_dirty = bool(view_res["facing"])
 			_bot_target_pos = view_res["pos"]
 			if not _bot_aim_inited:
 				_bot_aim_pos = _bot_target_pos
 				_bot_aim_inited = true
-			_bot_retarget_t = 0.42
+			_bot_retarget_t = 0.16
 		else:
 			bot_status_changed.emit("All Clean!", 1.0, "")
 			set_spraying(false)
@@ -1105,8 +1124,9 @@ func _step_bot(delta: float) -> void:
 	var obj_center: Vector3 = binfo["center"]
 	var obj_rad: float = float(binfo["radius"])
 	var obj_sz: Vector3 = binfo["size"]
-	var is_flat_floor: bool = (obj_sz.y <= 0.25 and maxf(obj_sz.x, obj_sz.z) >= 2.0)
-	var is_huge_surface: bool = obj_rad > 4.5 or is_flat_floor
+	var is_flat_floor: bool = _bot_is_floor_surface(_bot_target, obj_sz)
+	var is_wall_mode: bool = _bot_is_wall_surface(_bot_target, obj_sz)
+	var is_huge_surface: bool = is_flat_floor or is_wall_mode or obj_rad > 4.5 or maxf(obj_sz.x, obj_sz.z) >= 4.0 or (_bot_ring_valid_count == 0)
 
 	if _bot_hud_t <= 0.0:
 		_bot_hud_t = 0.25
@@ -1122,8 +1142,9 @@ func _step_bot(delta: float) -> void:
 			view_tag = " [%d/%d views • %d°]" % [_bot_ring_valid_count, BOT_RING_SLOTS, deg]
 		bot_status_changed.emit(_bot_target.surface_title + view_tag, cur_ratio, ", ".join(next_names))
 
-	# Progress tracking & 360° viewpoint replanning
-	if cur_ratio > _bot_last_ratio + 0.004:
+	# Progress tracking & 360° viewpoint replanning (tight threshold near 80%+ so finishing last 0.4% never looks stalled!)
+	var prog_eps := 0.0004 if cur_ratio >= 0.80 else 0.0025
+	if cur_ratio > _bot_last_ratio + prog_eps:
 		_bot_last_ratio = cur_ratio
 		_bot_stall_t = 0.0
 		_bot_view_stall_t = 0.0
@@ -1133,45 +1154,82 @@ func _step_bot(delta: float) -> void:
 			_bot_view_stall_t += delta
 
 	if not is_huge_surface:
-		var need_replan := ((not _bot_facing_dirty and not _bot_orbit_moving) or _bot_view_stall_t >= 1.6)
+		var goal_dist := INF
+		if _bot_ring_goal_slot >= 0 and _bot_ring_goal_slot < _bot_ring.size():
+			var gp_chk: Vector3 = _bot_ring[_bot_ring_goal_slot]["pos"]
+			goal_dist = Vector2(gp_chk.x - global_position.x, gp_chk.z - global_position.z).length()
+		var arrived_goal := (goal_dist <= 1.55)
+		if _bot_orbit_moving:
+			_bot_transit_t += delta
+			if _bot_transit_t >= 5.0:
+				# Took too long to navigate here -> abort this transit without suppressing its neighbors!
+				_bot_ring_path.clear()
+				_bot_orbit_moving = false
+				_bot_transit_t = 0.0
+				if not arrived_goal:
+					if _bot_ring_goal_slot >= 0 and _bot_ring_goal_slot < _bot_ring.size():
+						_bot_ring[_bot_ring_goal_slot]["tried"] = true
+					_bot_view_stall_t = 0.0
+					if not _plan_next_ring_view(_bot_target):
+						_bot_skip[_bot_target.get_instance_id()] = 12.0
+						_bot_target = null
+						_bot_stall_t = 0.0
+						set_spraying(false)
+						return
+		var need_replan := ((not _bot_facing_dirty and not _bot_orbit_moving) or (not _bot_orbit_moving and _bot_view_stall_t >= 4.2))
 		if need_replan:
 			if _bot_ring_goal_slot >= 0 and _bot_ring_goal_slot < _bot_ring.size():
-				_bot_ring[_bot_ring_goal_slot]["tried"] = true
+				if arrived_goal:
+					# Actually visited & exhausted this viewpoint -> suppress ±15° neighbors so Bot swings to a fresh side!
+					for off in [-1, 0, 1]:
+						var si := posmod(_bot_ring_goal_slot + off, _bot_ring.size())
+						_bot_ring[si]["tried"] = true
+				else:
+					# Never reached it yet -> only skip the single blocked slot, keep its neighbors navigable!
+					_bot_ring[_bot_ring_goal_slot]["tried"] = true
 			_bot_view_stall_t = 0.0
+			_bot_transit_t = 0.0
 			_bot_spray_hold_t = 0.0
 			set_spraying(false)
 			if not _plan_next_ring_view(_bot_target):
-				# No remaining dirty faces are visible from ANY navigable 360° angle right now
-				_bot_skip[_bot_target.get_instance_id()] = 12.0
+				# No remaining dirty faces are visible from ANY navigable 360° angle right now — defer far back!
+				_bot_skip[_bot_target.get_instance_id()] = 60.0
 				_bot_target = null
 				_bot_stall_t = 0.0
 				return
 			if _bot_stall_t >= 5.5:
 				toggle_fan_orientation()
 	elif _bot_stall_t >= 12.0:
-		_bot_skip[_bot_target.get_instance_id()] = 10.0
+		_bot_skip[_bot_target.get_instance_id()] = 60.0
 		_bot_target = null
 		_bot_stall_t = 0.0
 		set_spraying(false)
 		return
 
-	# Smart nozzle escalation: thin parts (chair legs, rails) use 15° Narrow so the fan wraps cleanly around the shaft!
+	# Effective-range smart nozzle selection: NEVER fire 40° Wide beyond 2.5m (where pressure drops to <10%)!
 	if _tool_idx != ToolType.WASHER:
 		select_tool(ToolType.WASHER)
+	var eye := camera.global_position if camera else (global_position + Vector3(0, 1.55, 0))
+	var dist_to_tgt := eye.distance_to(_bot_target_pos)
+	# Efficiency-calibrated smart nozzle selection (based on real falloff curves at base stats!):
+	#   40° Wide drops to 0.12 power at 2.0m — ONLY use it up close (<1.65m) on big walls/floors!
+	#   25° Medium is optimal at 1.65-2.3m on wide surfaces.
+	#   15° Narrow (0.51-0.62 power) is the pro workhorse for props, slats, legs, and >2.3m!
 	var is_detailed := _bot_target.is_slat_or_detailed()
-	var is_thin_or_low: bool = (not is_huge_surface) and (obj_rad < 0.25 or obj_center.y < 0.68)
-	var desired_nozzle := 3
-	if (_bot_view_stall_t >= 1.5 or cur_ratio >= 0.89) and obj_rad >= 0.14:
-		desired_nozzle = 0
-	elif cur_ratio >= 0.72 or is_thin_or_low or (is_detailed and cur_ratio >= 0.55):
-		desired_nozzle = 1
-	elif cur_ratio >= 0.48 and not is_huge_surface:
-		desired_nozzle = 2
+	var is_flat_wide_low: bool = (obj_sz.y <= 0.14 and maxf(obj_sz.x, obj_sz.z) >= 0.45)
+	var is_thin_or_low: bool = (not is_huge_surface) and (not is_flat_wide_low) and (obj_rad < 0.24)
+	var desired_nozzle := 1 # 15° Narrow default workhorse
+	if (_bot_view_stall_t >= 1.5 or cur_ratio >= 0.92) and obj_rad >= 0.14 and not is_detailed:
+		desired_nozzle = 0 # 0° Pinpoint for stubborn final specks on solid parts
+	elif (is_huge_surface or is_flat_wide_low) and dist_to_tgt <= 1.65 and cur_ratio < 0.80:
+		desired_nozzle = 3 # 40° Wide (strong only up close!)
+	elif (is_huge_surface or is_flat_wide_low) and dist_to_tgt <= 2.30 and cur_ratio < 0.82:
+		desired_nozzle = 2 # 25° Medium
+	elif is_thin_or_low or is_detailed or dist_to_tgt > 2.30 or cur_ratio >= 0.80:
+		desired_nozzle = 1 # 15° Narrow (3-ray high-pressure workhorse!)
 	if _nozzle_idx != desired_nozzle:
 		_nozzle_idx = desired_nozzle
 		_apply_nozzle_visuals()
-
-	var eye := camera.global_position if camera else (global_position + Vector3(0, 1.55, 0))
 
 	# Aimbot-ish silky tracking onto the ordered lawn-mower dirty point
 	var aim_blend := 1.0 - exp(-8.0 * speed_mult * delta)
@@ -1206,30 +1264,52 @@ func _step_bot(delta: float) -> void:
 		var wp_pos: Vector3 = _bot_ring[wp_slot]["pos"]
 		var to_wp := Vector3(wp_pos.x - global_position.x, 0.0, wp_pos.z - global_position.z)
 		var wp_dist := to_wp.length()
-		var arrive_r := 0.55 if _bot_ring_path.size() == 1 else 0.85
+		var arrive_r := 0.95 if _bot_ring_path.size() == 1 else 1.25
 		if wp_dist <= arrive_r:
 			_bot_ring_path.pop_front()
 			if _bot_ring_path.is_empty():
 				_bot_orbit_moving = false
+				_bot_transit_t = 0.0
 		else:
 			_bot_orbit_moving = true
 			move_vec = to_wp.normalized() * clampf(wp_dist * 0.9, 0.45, 0.96)
 	elif not is_huge_surface and _bot_ring_goal_slot >= 0 and _bot_ring_goal_slot < _bot_ring.size():
 		var gp: Vector3 = _bot_ring[_bot_ring_goal_slot]["pos"]
 		var tg := Vector3(gp.x - global_position.x, 0.0, gp.z - global_position.z)
-		if tg.length() > 0.65:
-			_bot_orbit_moving = true
+		if tg.length() > 1.15 and _bot_orbit_moving:
 			move_vec = tg.normalized() * 0.72
 		else:
 			_bot_orbit_moving = false
-	else:
-		var ideal_dist := 3.8 if is_flat_floor else (4.4 if desired_nozzle == 3 else 3.2)
+			_bot_transit_t = 0.0
+	elif is_wall_mode:
+		# Dedicated WALL mode: parallel lateral tracking at optimal normal standoff (never orbits behind walls!)
+		var wall_n := _bot_wall_norm
+		if wall_n.length_squared() < 0.01:
+			var from_c := Vector3(global_position.x - obj_center.x, 0.0, global_position.z - obj_center.z)
+			wall_n = from_c.normalized() if from_c.length_squared() > 0.01 else Vector3.BACK
+		var stand_dist := 2.1 if desired_nozzle == 3 else (2.7 if desired_nozzle == 2 else 3.2)
+		var goal_xz := Vector3(_bot_target_pos.x + wall_n.x * stand_dist, 0.0, _bot_target_pos.z + wall_n.z * stand_dist)
+		var to_wall_spot := Vector3(goal_xz.x - global_position.x, 0.0, goal_xz.z - global_position.z)
+		if to_wall_spot.length() > 0.35:
+			move_vec = to_wall_spot.normalized() * clampf(to_wall_spot.length() * 0.85, 0.35, 0.96)
+	elif is_flat_floor:
+		# Dedicated FLOOR / CARPET mode: keep comfortable 2.1m sweep distance back from active lawn-mower row!
+		var ideal_floor := 2.1 if desired_nozzle == 3 else (2.5 if desired_nozzle == 2 else 2.9)
 		var flat_to := Vector3(to_tgt.x, 0.0, to_tgt.z)
 		if flat_to.length_squared() > 0.01:
 			var fwd_dir := flat_to.normalized()
-			if horiz > ideal_dist + 0.65:
-				move_vec = fwd_dir * 0.92
-			elif horiz < ideal_dist - 0.85 and horiz > 0.25:
+			if horiz > ideal_floor + 0.45:
+				move_vec = fwd_dir * 0.96
+			elif horiz < ideal_floor - 0.55 and horiz > 0.25:
+				move_vec = -fwd_dir * 0.72
+	else:
+		var flat_to := Vector3(to_tgt.x, 0.0, to_tgt.z)
+		if flat_to.length_squared() > 0.01:
+			var fwd_dir := flat_to.normalized()
+			var ideal_dist := 2.6 if obj_center.y >= 2.3 else (2.4 if desired_nozzle == 3 else (2.9 if desired_nozzle == 2 else 3.2))
+			if horiz > ideal_dist + 0.55:
+				move_vec = fwd_dir * 0.95
+			elif horiz < ideal_dist - 0.75 and horiz > 0.25:
 				move_vec = -fwd_dir * 0.65
 
 	var target_v := move_vec * (move_speed * 0.88 * speed_mult)
@@ -1246,15 +1326,13 @@ func _step_bot(delta: float) -> void:
 	if move_vec.length_squared() > 0.08:
 		if global_position.distance_squared_to(_bot_last_pos) < 0.00025:
 			_bot_stuck_t += delta
-			if _bot_stuck_t > 0.90:
-				if not is_huge_surface and _bot_ring_goal_slot >= 0 and _bot_ring_goal_slot < _bot_ring.size():
-					# Mark blocked node invalid and immediately replan along the open 360° arc!
-					_bot_ring[_bot_ring_goal_slot]["tried"] = true
+			if _bot_stuck_t > 0.75:
+				# Stop oscillating into walls — lock position here & wash everything visible, or replan!
+				if not is_huge_surface and _bot_orbit_moving:
 					_bot_ring_path.clear()
-					if not _plan_next_ring_view(_bot_target):
-						_bot_skip[_bot_target.get_instance_id()] = 12.0
-						_bot_target = null
-				_bot_strafe_t = 0.65
+					_bot_orbit_moving = false
+					_bot_transit_t = 0.0
+				_bot_strafe_t = 0.45
 				_bot_strafe_dir = -_bot_strafe_dir
 				_bot_stuck_t = 0.0
 		else:
@@ -1283,8 +1361,9 @@ func _step_bot(delta: float) -> void:
 
 
 func _build_bot_ring_map(surf: CleanableSurface) -> void:
-	## Builds a lightweight 24-angle (every 15° around 360°) navigable sightline ring
-	## around the target object using real floor, clearance, and line-of-sight physics probes!
+	## Builds a lightweight 24-angle (every 15° around 360°) elliptical navigable sightline ring
+	## using the object's actual world-space X/Z extents so thin wide props near walls (like a bench
+	## back or potting table) ALWAYS find walkable viewpoints behind them inside the yard walls!
 	_bot_ring.clear()
 	_bot_ring_valid_count = 0
 	if surf == null or not is_instance_valid(surf) or get_world_3d() == null:
@@ -1292,12 +1371,16 @@ func _build_bot_ring_map(surf: CleanableSurface) -> void:
 	var binfo := surf.get_world_bounds_info()
 	var ctr: Vector3 = binfo["center"]
 	var rad: float = float(binfo["radius"])
+	var sz: Vector3 = binfo["size"]
 	_bot_ring_center = ctr
 
 	var space := get_world_3d().direct_space_state
 	var is_low_or_thin: bool = (rad < 0.25 or ctr.y < 0.68)
-	var r_far := clampf(rad + (1.75 if is_low_or_thin else 3.0), 1.95 if is_low_or_thin else 3.3, 3.0 if is_low_or_thin else 5.0)
-	var r_near := clampf(rad + (1.15 if is_low_or_thin else 1.85), 1.35 if is_low_or_thin else 2.25, 2.2 if is_low_or_thin else 3.6)
+	# Transform basis columns to compute true directional half-extent along each 360° angle
+	var bx := surf.global_transform.basis.x * (sz.x * 0.5)
+	var bz := surf.global_transform.basis.z * (sz.z * 0.5)
+	var hx_world := absf(bx.x) + absf(bz.x)
+	var hz_world := absf(bx.z) + absf(bz.z)
 	var probe_eye_h := 1.55
 	var self_rids := [get_rid()]
 	for ch in surf.get_children():
@@ -1306,16 +1389,25 @@ func _build_bot_ring_map(surf: CleanableSurface) -> void:
 
 	if _bot_probe_sphere == null:
 		_bot_probe_sphere = SphereShape3D.new()
-		_bot_probe_sphere.radius = 0.36
+		_bot_probe_sphere.radius = 0.34
 
 	for s in range(BOT_RING_SLOTS):
 		var ang := (float(s) / float(BOT_RING_SLOTS)) * TAU
 		var dir := Vector3(cos(ang), 0.0, sin(ang))
+		# Directional surface distance from object center along `dir` (tiny 0.03m behind a bench, 1.02m off its end!)
+		var surf_ext := absf(dir.x) * hx_world + absf(dir.z) * hz_world
+		var r_mid := clampf(surf_ext + 1.32, 1.38, 2.55)
+		var r_far := clampf(surf_ext + (1.65 if is_low_or_thin else 1.95), 1.75, 3.3)
+		var r_tight := clampf(surf_ext + 0.92, 0.95, 2.15)
+		var r_wide := clampf(surf_ext + 2.55, 2.6, 4.3)
 		var valid := false
-		var chosen_pos := Vector3(ctr.x + dir.x * r_far, global_position.y, ctr.z + dir.z * r_far)
-		var chosen_eye := chosen_pos + Vector3(0, 1.55, 0)
+		var chosen_pos := Vector3(ctr.x + dir.x * r_mid, global_position.y, ctr.z + dir.z * r_mid)
+		var chosen_eye := chosen_pos + Vector3(0, probe_eye_h, 0)
+		var fallback_pos := chosen_pos
+		var fallback_eye := chosen_eye
+		var has_elev_fallback := false
 
-		for try_r in [r_far, r_near]:
+		for try_r in [r_mid, r_far, r_tight, r_wide]:
 			var cand := Vector3(ctr.x + dir.x * try_r, global_position.y, ctr.z + dir.z * try_r)
 			# 1. Grounded floor check
 			var gq := PhysicsRayQueryParameters3D.create(cand + Vector3(0, 1.4, 0), cand + Vector3(0, -1.6, 0))
@@ -1336,19 +1428,36 @@ func _build_bot_ring_map(surf: CleanableSurface) -> void:
 			if not space.intersect_shape(sq, 1).is_empty():
 				continue
 
-			# 3. Clean line-of-sight check from candidate eye directly to target object!
+			# 3. Line-of-sight check from eye to the near facing edge of the object
+			# (handles wall-mounted trims AND low shelves tucked underneath worktops!)
 			var c_eye := stand_pos + Vector3(0, probe_eye_h, 0)
-			var lq := PhysicsRayQueryParameters3D.create(c_eye, ctr)
+			var dir_to_eye := (c_eye - ctr).normalized()
+			var near_off := clampf(surf_ext * 0.88, 0.14, maxf(0.14, surf_ext + 0.08))
+			var los_tgt := ctr + dir_to_eye * near_off
+			var lq := PhysicsRayQueryParameters3D.create(c_eye, los_tgt)
 			lq.collision_mask = 1
 			lq.exclude = self_rids
 			var lh := space.intersect_ray(lq)
 			if not lh.is_empty():
 				continue
 
+			# Prefer true ground-level standing spots (y <= 0.35m); avoid climbing garden soil/shrubs unless no ground spot works!
+			if stand_pos.y > 0.35:
+				if not has_elev_fallback:
+					has_elev_fallback = true
+					fallback_pos = stand_pos
+					fallback_eye = c_eye
+				continue
+
 			valid = true
 			chosen_pos = stand_pos
 			chosen_eye = c_eye
 			break
+
+		if not valid and has_elev_fallback:
+			valid = true
+			chosen_pos = fallback_pos
+			chosen_eye = fallback_eye
 
 		_bot_ring.append({"slot": s, "angle": ang, "pos": chosen_pos, "eye": chosen_eye, "valid": valid, "tried": false})
 		if valid:
@@ -1375,18 +1484,24 @@ func _plan_next_ring_view(surf: CleanableSurface) -> bool:
 		if not bool(node["valid"]) or bool(node["tried"]):
 			continue
 		var v_eye: Vector3 = node["eye"]
-		var visible_dirty := 0
+		var v_pos: Vector3 = node["pos"]
+		var vis_score := 0.0
 		for sm in samples:
 			var fp: Vector3 = sm["pos"]
 			var fn: Vector3 = sm["normal"]
 			var to_e := v_eye - fp
-			if to_e.length_squared() > 0.01 and fn.dot(to_e.normalized()) > 0.14:
-				visible_dirty += 1
-		if visible_dirty <= 0:
+			if to_e.length_squared() > 0.01:
+				var d := fn.dot(to_e.normalized())
+				if d > 0.14:
+					# Strongly prefer dead-on perpendicular views over glancing edge-on angles!
+					vis_score += pow(clampf(d, 0.0, 1.0), 1.6)
+		if vis_score <= 0.01:
 			continue
+		# Gently avoid viewpoints sitting up on top of chairs/tables when floor views exist
+		var elev_pen := 1.0 if v_pos.y <= 0.35 else 1.45
 		var raw_diff := absi(i - cur_slot)
 		var ring_hops := mini(raw_diff, BOT_RING_SLOTS - raw_diff)
-		var score := float(visible_dirty) / (1.0 + 0.16 * float(ring_hops))
+		var score := vis_score / (elev_pen * (1.0 + 0.09 * float(ring_hops)))
 		if score > best_score:
 			best_score = score
 			best_slot = i
@@ -1436,6 +1551,22 @@ func _build_ring_arc_path(from_slot: int, to_slot: int) -> Array[int]:
 	return [to_slot]
 
 
+func _bot_is_floor_surface(s: CleanableSurface, sz: Vector3) -> bool:
+	var tl := s.surface_title.to_lower()
+	return (sz.y <= 0.25 and maxf(sz.x, sz.z) >= 2.0) or tl.find("floor") >= 0 or tl.find("carpet") >= 0 or tl.find("patio") >= 0 or tl.find("sidewalk") >= 0
+
+
+func _bot_is_wall_surface(s: CleanableSurface, sz: Vector3) -> bool:
+	var tl := s.surface_title.to_lower()
+	var pn := s.get_parent().name.to_lower() if s.get_parent() != null else ""
+	# Columns & freestanding pillars are 4-sided 3D props (use 360° ring!), NOT 1-sided flat walls!
+	if tl.find("column") >= 0 or (tl.find("pillar") >= 0 and tl.find("cap") < 0):
+		return false
+	var named_wall := (pn.find("wall") >= 0 or tl.find("wall") >= 0 or tl.find("siding") >= 0 or tl.find("foundation") >= 0 or tl.find("coping") >= 0 or tl.find("fascia") >= 0 or tl.find("soffit") >= 0 or tl.find("roof") >= 0 or tl.find("gutter") >= 0 or tl.find("lintel") >= 0)
+	var thin_wide_vert := (maxf(sz.x, sz.z) >= 2.4 and minf(sz.x, sz.z) <= 0.65 and sz.y >= 1.2)
+	return named_wall or thin_wide_vert
+
+
 func _rebuild_bot_queue() -> void:
 	## Phase 1: ALL 3D props (bins, chairs, loungers, planters, fountains, tables) grouped by prop,
 	##          ordered nearest-neighbor (TSP), parts top-to-bottom.
@@ -1454,7 +1585,12 @@ func _rebuild_bot_queue() -> void:
 		var info := s.get_world_bounds_info()
 		var rad := float(info["radius"])
 		var sz: Vector3 = info["size"]
-		var is_big := (rad > 4.5) or (sz.y <= 0.25 and maxf(sz.x, sz.z) >= 4.0)
+		var tl := s.surface_title.to_lower()
+		var p_name := s.get_parent().name.to_lower() if s.get_parent() != null else ""
+		# Check for tiny/high gutter clips or flush wall brackets
+		var is_high_trim: bool = (tl.find("gutter") >= 0 or tl.find("bracket") >= 0 or tl.find("collector") >= 0 or tl.find("endcap") >= 0 or tl.find("elbow") >= 0 or tl.find("downspout") >= 0)
+		var is_struct := is_high_trim or (p_name.find("wall") >= 0 or p_name.find("floor") >= 0 or p_name.find("roof") >= 0 or tl.find("wall") >= 0 or tl.find("coping") >= 0 or tl.find("pillar cap") >= 0 or tl.find("floor") >= 0 or tl.find("roof") >= 0 or tl.find("soffit") >= 0 or tl.find("fascia") >= 0 or tl.find("siding") >= 0 or tl.find("foundation") >= 0)
+		var is_big := is_struct or (rad > 4.5) or (maxf(sz.x, sz.z) >= 4.0) or (sz.y <= 0.25 and maxf(sz.x, sz.z) >= 3.5)
 		if is_big:
 			big_surfaces.append(s)
 			continue

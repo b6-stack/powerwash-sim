@@ -260,9 +260,75 @@ func _bake_reachability_deferred() -> void:
 		bake_reachability(true)
 
 
+static var _cached_bounds_root_id: int = 0
+static var _cached_bounds_val: Dictionary = {"valid": false}
+
+
+func _get_playable_bounds() -> Dictionary:
+	## Extracts the inner walkable X/Z rectangle from BoundaryWalls (main.tscn)
+	## or InvisibleBounds (procedural levels) once per level so BOTH players and
+	## the Bot exclude outer wall backs and tops above standing eye height (1.62m)!
+	if not is_inside_tree() or get_tree() == null:
+		return {"valid": false}
+	var root_node: Node = get_tree().current_scene
+	if root_node == null:
+		root_node = get_parent()
+		while root_node != null and root_node.get_parent() != null and root_node.get_parent() != get_tree().root:
+			root_node = root_node.get_parent()
+	if root_node == null:
+		return {"valid": false}
+	var rid := root_node.get_instance_id()
+	if rid == _cached_bounds_root_id and _cached_bounds_val.has("valid"):
+		return _cached_bounds_val
+	_cached_bounds_root_id = rid
+	_cached_bounds_val = {"valid": false}
+
+	var bw := root_node.find_child("BoundaryWalls", true, false)
+	if bw == null:
+		bw = root_node.find_child("InvisibleBounds", true, false)
+	if bw == null:
+		return _cached_bounds_val
+
+	var x_vals := []
+	var z_vals := []
+	for ch in bw.get_children():
+		var cs: CollisionShape3D = null
+		if ch is CollisionShape3D:
+			cs = ch as CollisionShape3D
+		elif ch is StaticBody3D:
+			for sub in ch.get_children():
+				if sub is CollisionShape3D:
+					cs = sub as CollisionShape3D
+					break
+		if cs == null or not (cs.shape is BoxShape3D):
+			continue
+		var sz := (cs.shape as BoxShape3D).size
+		var p := cs.global_position
+		if sz.x > sz.z * 2.0:
+			# North / South wall
+			z_vals.append([p.z, sz.z * 0.5])
+		elif sz.z > sz.x * 2.0:
+			# West / East wall
+			x_vals.append([p.x, sz.x * 0.5])
+
+	if x_vals.size() < 2 or z_vals.size() < 2:
+		return _cached_bounds_val
+
+	x_vals.sort_custom(func(a, b): return float(a[0]) < float(b[0]))
+	z_vals.sort_custom(func(a, b): return float(a[0]) < float(b[0]))
+	var x_min := float(x_vals[0][0]) + float(x_vals[0][1])
+	var x_max := float(x_vals[x_vals.size() - 1][0]) - float(x_vals[x_vals.size() - 1][1])
+	var z_min := float(z_vals[0][0]) + float(z_vals[0][1])
+	var z_max := float(z_vals[z_vals.size() - 1][0]) - float(z_vals[z_vals.size() - 1][1])
+	if x_max > x_min + 1.0 and z_max > z_min + 1.0:
+		_cached_bounds_val = {"valid": true, "x_min": x_min, "x_max": x_max, "z_min": z_min, "z_max": z_max}
+	return _cached_bounds_val
+
+
 func bake_reachability(use_physics_probe: bool = true) -> Dictionary:
 	## Marks physically unreachable pixels (buried bottoms, low furniture undersides,
-	## tight inner slat gaps, flush wall backs, and empty UV gutters) as excluded
+	## tight inner slat gaps, outer backs outside BoundaryWalls/InvisibleBounds,
+	## flat tops above standing eye height, and empty UV gutters) as excluded
 	## so progress %, Clean-o-Vision, and the Bot ONLY count reachable grime!
 	if _reach_baked or is_glass or _mdt == null or _mask_image == null or _tri_count <= 0:
 		return {"reachable": _total_reachable, "total": _total_pixels, "excluded": 0, "skipped_faces": 0}
@@ -277,6 +343,13 @@ func bake_reachability(use_physics_probe: bool = true) -> Dictionary:
 	var space: PhysicsDirectSpaceState3D = null
 	if use_physics_probe and is_inside_tree() and get_world_3d() != null:
 		space = get_world_3d().direct_space_state
+
+	var pb := _get_playable_bounds()
+	var has_pb := bool(pb.get("valid", false))
+	var pb_xmin := float(pb.get("x_min", 0.0))
+	var pb_xmax := float(pb.get("x_max", 0.0))
+	var pb_zmin := float(pb.get("z_min", 0.0))
+	var pb_zmax := float(pb.get("z_max", 0.0))
 
 	var g_basis := global_transform.basis
 	var skipped_faces := 0
@@ -300,11 +373,24 @@ func bake_reachability(use_physics_probe: bool = true) -> Dictionary:
 		var wc := to_global((v0 + v1 + v2) / 3.0)
 		var wn := (g_basis * _mdt.get_face_normal(f)).normalized()
 
-		# Geometric filter: buried floor-touching bottoms & low furniture undersides (< 0.36m)
-		var buried_bottom := (wn.y < -0.65 and wc.y <= 0.16) or (wn.y < -0.78 and wc.y <= 0.36)
+		# Geometric filter: buried floor-touching bottoms, low undersides (<0.36m),
+		# downward slat undersides (<1.25m), ultra-low <=6.5cm ground-hugging stone/mat rims,
+		# and tiny chamfered bevel strips on mesh_shape==3 (shared v=[0.86..0.98] strip that traps progress!)
+		var is_tiny_bevel := (mesh_shape == 3 and maxf(absf(wn.x), maxf(absf(wn.y), absf(wn.z))) < 0.92)
+		var buried_bottom := is_tiny_bevel or (wn.y < -0.65 and wc.y <= 0.16) or (wn.y < -0.78 and wc.y <= 0.36) or (mesh_shape == 4 and wn.y < -0.65 and wc.y <= 1.25) or (absf(wn.y) < 0.35 and wc.y <= 0.065)
 		if buried_bottom:
 			skipped_faces += 1
 			continue
+
+		# Half-space visibility filter against the playable invisible-wall box at standing eye height:
+		# mathematically excludes outer courtyard/house backs & flat tops above eye level (e.g. pillar caps)!
+		if has_pb:
+			var best_x := pb_xmax if wn.x >= 0.0 else pb_xmin
+			var best_z := pb_zmax if wn.z >= 0.0 else pb_zmin
+			var best_y := 1.62 if wn.y >= 0.0 else 1.25
+			if wn.dot(Vector3(best_x, best_y, best_z) - wc) <= 0.03:
+				skipped_faces += 1
+				continue
 
 		_rasterize_tri_uv(geo_buf, res, uv0, uv1, uv2)
 
@@ -319,6 +405,56 @@ func bake_reachability(use_physics_probe: bool = true) -> Dictionary:
 			var hit := space.intersect_ray(q)
 			if not hit.is_empty():
 				occluded = true
+
+		# Standing-eye LOS probe (when playable bounds are known and mesh isn't a huge floor):
+		# verifies a real standing human inside BoundaryWalls/InvisibleBounds can actually see the face!
+		# Immediately eliminates buried tops/bottoms of legs/caps AND exterior wall/gate faces behind walls!
+		if not occluded and space != null and has_pb:
+			var aabb_s := mesh.get_aabb().size if mesh != null else Vector3.ONE
+			var is_huge_floor := (aabb_s.y <= 0.25 and maxf(aabb_s.x, aabb_s.z) >= 2.0)
+			if not is_huge_floor:
+				var self_rids: Array[RID] = []
+				for ch in get_children():
+					if ch is CollisionObject3D:
+						self_rids.append((ch as CollisionObject3D).get_rid())
+				var side := wn.cross(Vector3.UP)
+				if side.length_squared() < 0.01:
+					side = Vector3.RIGHT
+				else:
+					side = side.normalized()
+				var hn := Vector3(wn.x, 0.0, wn.z)
+				if hn.length_squared() < 0.01:
+					hn = Vector3.FORWARD
+				else:
+					hn = hn.normalized()
+				var eye_pts := [
+					wc + hn * 1.4,
+					wc + hn * 2.8,
+					wc + hn * 1.8 + side * 1.6,
+					wc + hn * 1.8 - side * 1.6,
+					wc + hn * 0.65,
+				]
+				var any_visible := false
+				for ep_raw in eye_pts:
+					var ep := Vector3(
+						clampf((ep_raw as Vector3).x, pb_xmin + 0.25, pb_xmax - 0.25),
+						1.55,
+						clampf((ep_raw as Vector3).z, pb_zmin + 0.25, pb_zmax - 0.25)
+					)
+					var to_e := ep - wc
+					var d_e := to_e.length()
+					if d_e < 0.15 or d_e > 9.8:
+						continue
+					if wn.dot(to_e / d_e) <= 0.12:
+						continue
+					var lq := PhysicsRayQueryParameters3D.create(ep, wc + wn * 0.025)
+					lq.collision_mask = 1
+					lq.exclude = self_rids
+					if space.intersect_ray(lq).is_empty():
+						any_visible = true
+						break
+				if not any_visible:
+					occluded = true
 
 		if occluded:
 			skipped_faces += 1
@@ -386,7 +522,7 @@ static func _rasterize_tri_uv(buf: PackedByteArray, res: int, uv0: Vector2, uv1:
 			var a := ((p1.y - p2.y) * (px - p2.x) + (p2.x - p1.x) * (py - p2.y)) * inv_d
 			var b := ((p2.y - p0.y) * (px - p2.x) + (p0.x - p2.x) * (py - p2.y)) * inv_d
 			var c := 1.0 - a - b
-			if a >= -0.06 and b >= -0.06 and c >= -0.06:
+			if a >= -0.008 and b >= -0.008 and c >= -0.008:
 				buf[row_off + x] = 1
 
 
@@ -432,47 +568,82 @@ func is_world_point_dirty(world_pos: Vector3, world_normal: Vector3, check_radiu
 	return false
 
 
-func get_dirty_face_samples(max_samples: int = 36) -> Array[Dictionary]:
-	## Returns lightweight {pos, normal} samples of remaining dirty reachable faces
-	## so the Bot's 360° Coverage Planner can compute the exact best navigable viewpoints!
+func get_dirty_face_samples(max_samples: int = 48) -> Array[Dictionary]:
+	## Scans the actual _mask_image grid (NEVER misses dirty strips!) and returns normal-balanced
+	## {pos, normal} samples of remaining dirty reachable faces for the 360° planner!
 	var out: Array[Dictionary] = []
 	if is_completed or _mdt == null or _mask_image == null or _tri_count <= 0 or not is_inside_tree():
 		return out
 	var res := mask_resolution
 	var g_basis := global_transform.basis
-	var tri_step := 1 if (_tri_count <= 140 or mesh_shape == 4) else maxi(1, _tri_count / max_samples)
-	for f in range(0, _tri_count, tri_step):
-		var i0 := _mdt.get_face_vertex(f, 0)
-		var i1 := _mdt.get_face_vertex(f, 1)
-		var i2 := _mdt.get_face_vertex(f, 2)
-		var uv0 := _mdt.get_vertex_uv(i0)
-		var uv1 := _mdt.get_vertex_uv(i1)
-		var uv2 := _mdt.get_vertex_uv(i2)
-		var v0 := _mdt.get_vertex(i0)
-		var v1 := _mdt.get_vertex(i1)
-		var v2 := _mdt.get_vertex(i2)
-		var world_n := (g_basis * _mdt.get_face_normal(f)).normalized()
-		for bc in [Vector3(0.333, 0.333, 0.334), Vector3(0.7, 0.15, 0.15), Vector3(0.15, 0.7, 0.15)]:
-			var uv_p: Vector2 = uv0 * bc.x + uv1 * bc.y + uv2 * bc.z
-			var px := clampi(int(uv_p.x * float(res)), 0, res - 1)
-			var py := clampi(int(uv_p.y * float(res)), 0, res - 1)
-			if _mask_image.get_pixel(px, py).r < 0.85:
-				var wp := to_global(v0 * bc.x + v1 * bc.y + v2 * bc.z)
+	var bucket_counts := [0, 0, 0, 0, 0, 0]
+	var max_per_bucket := maxi(4, max_samples / 6)
+	var step := maxi(1, res / 24)
+
+	# Pre-cache face UV bounding boxes + centers for ultra-fast dirty-pixel -> triangle lookup
+	var f_u_min := PackedFloat32Array()
+	var f_u_max := PackedFloat32Array()
+	var f_v_min := PackedFloat32Array()
+	var f_v_max := PackedFloat32Array()
+	f_u_min.resize(_tri_count); f_u_max.resize(_tri_count)
+	f_v_min.resize(_tri_count); f_v_max.resize(_tri_count)
+	for f in range(_tri_count):
+		var uv0 := _mdt.get_vertex_uv(_mdt.get_face_vertex(f, 0))
+		var uv1 := _mdt.get_vertex_uv(_mdt.get_face_vertex(f, 1))
+		var uv2 := _mdt.get_vertex_uv(_mdt.get_face_vertex(f, 2))
+		f_u_min[f] = minf(uv0.x, minf(uv1.x, uv2.x)) - 0.005
+		f_u_max[f] = maxf(uv0.x, maxf(uv1.x, uv2.x)) + 0.005
+		f_v_min[f] = minf(uv0.y, minf(uv1.y, uv2.y)) - 0.005
+		f_v_max[f] = maxf(uv0.y, maxf(uv1.y, uv2.y)) + 0.005
+
+	for gy in range(0, res, step):
+		var v := (float(gy) + 0.5) / float(res)
+		for gx in range(0, res, step):
+			if _mask_image.get_pixel(gx, gy).r >= 0.85:
+				continue
+			var u := (float(gx) + 0.5) / float(res)
+			for f in range(_tri_count):
+				if u < f_u_min[f] or u > f_u_max[f] or v < f_v_min[f] or v > f_v_max[f]:
+					continue
+				var i0 := _mdt.get_face_vertex(f, 0)
+				var i1 := _mdt.get_face_vertex(f, 1)
+				var i2 := _mdt.get_face_vertex(f, 2)
+				var world_n := (g_basis * _mdt.get_face_normal(f)).normalized()
+				var bi := 0
+				if absf(world_n.z) >= absf(world_n.x) and absf(world_n.z) >= absf(world_n.y):
+					bi = 0 if world_n.z >= 0.0 else 1
+				elif absf(world_n.x) >= absf(world_n.y):
+					bi = 2 if world_n.x >= 0.0 else 3
+				else:
+					bi = 4 if world_n.y >= 0.0 else 5
+				if bucket_counts[bi] >= max_per_bucket:
+					break
+				var wp := to_global((_mdt.get_vertex(i0) + _mdt.get_vertex(i1) + _mdt.get_vertex(i2)) / 3.0)
 				out.append({"pos": wp, "normal": world_n})
-				if out.size() >= max_samples:
-					return out
+				bucket_counts[bi] += 1
 				break
 	return out
 
 
-func get_dirty_point_from_view(prefer_pos: Vector3) -> Dictionary:
+func get_dirty_point_from_view(prefer_pos: Vector3, check_los: bool = false, ignore_rid: RID = RID()) -> Dictionary:
 	## Scans the actual dirty mask pixels and maps them to world positions:
 	## - Returns {"found": bool, "facing": bool, "pos": Vector3}
 	## - On horizontal floors/carpets, orders cleanly in world Z/X lawn-mower bands!
 	## - On vertical walls/props, orders top-to-bottom in Y bands, alternating L->R / R->L!
+	## - When check_los=true, skips dirty corners blocked by legs/walls/overhangs so the Bot NEVER
+	##   wastes time spraying an occluder in front of its target!
 	## - Tells the Bot explicitly when `facing == false` so it walks to the dirty OTHER side!
 	if is_completed or _mdt == null or _mask_image == null or _tri_count <= 0 or not is_inside_tree():
 		return {"found": false, "facing": false, "pos": global_position if is_inside_tree() else position}
+
+	var space: PhysicsDirectSpaceState3D = get_world_3d().direct_space_state if (check_los and get_world_3d() != null) else null
+	var exclude_rids: Array[RID] = []
+	if space != null:
+		if ignore_rid.is_valid():
+			exclude_rids.append(ignore_rid)
+		for ch in get_children():
+			if ch is CollisionObject3D:
+				exclude_rids.append((ch as CollisionObject3D).get_rid())
 
 	var res := mask_resolution
 	var g_basis := global_transform.basis
@@ -485,6 +656,7 @@ func get_dirty_point_from_view(prefer_pos: Vector3) -> Dictionary:
 	cam_fwd = cam_fwd.normalized() if cam_fwd.length_squared() > 0.01 else Vector3.FORWARD
 	var right_ax := cam_fwd.cross(Vector3.UP).normalized()
 
+	var facing_cands: Array = []
 	var facing_found := false
 	var facing_pt := Vector3.ZERO
 	var facing_key := Vector2(INF, INF)
@@ -492,8 +664,9 @@ func get_dirty_point_from_view(prefer_pos: Vector3) -> Dictionary:
 	var back_pt := Vector3.ZERO
 	var back_dist := INF
 
-	# Sample a crisp UV grid across every triangle so flat giant floors AND small bins/slats NEVER jump randomly!
-	var grid_n := 10 if (sz.x > 6.0 or sz.z > 6.0 or is_flat_horiz) else 4
+	# Sample a crisp UV grid across every triangle so flat giant floors AND long bench/lounger slats sweep cleanly!
+	var is_long_prop := (maxf(sz.x, maxf(sz.y, sz.z)) >= 1.3 or mesh_shape == 4)
+	var grid_n := 10 if (sz.x > 6.0 or sz.z > 6.0 or is_flat_horiz) else (6 if is_long_prop else 4)
 	var tri_step := 1 if (_tri_count <= 140 or mesh_shape == 4) else maxi(1, _tri_count / 64)
 
 	for f in range(0, _tri_count, tri_step):
@@ -508,9 +681,9 @@ func get_dirty_point_from_view(prefer_pos: Vector3) -> Dictionary:
 		var uv2 := _mdt.get_vertex_uv(i2)
 		var world_n := (g_basis * _mdt.get_face_normal(f)).normalized()
 
-		# Use real barycentric subdivision inside large triangles so floors sweep in true straight rows!
+		# Use real barycentric subdivision inside large triangles AND long/slat props so floors and slats sweep in true straight rows!
 		var samples: Array = []
-		if grid_n >= 8:
+		if grid_n >= 5:
 			for si in range(grid_n):
 				for sj in range(grid_n - si):
 					var u := (float(si) + 0.33) / float(grid_n)
@@ -553,7 +726,9 @@ func get_dirty_point_from_view(prefer_pos: Vector3) -> Dictionary:
 					if posmod(int(absf(row_band)), 2) == 1:
 						horiz_key = -horiz_key
 					var ck := Vector2(row_band, horiz_key)
-					if (not facing_found) or ck.x < facing_key.x - 0.01 or (absf(ck.x - facing_key.x) <= 0.01 and ck.y < facing_key.y):
+					if space != null:
+						facing_cands.append([ck, wp, world_n])
+					elif (not facing_found) or ck.x < facing_key.x - 0.01 or (absf(ck.x - facing_key.x) <= 0.01 and ck.y < facing_key.y):
 						facing_key = ck
 						facing_pt = wp
 						facing_found = true
@@ -563,31 +738,106 @@ func get_dirty_point_from_view(prefer_pos: Vector3) -> Dictionary:
 						back_pt = wp
 						back_found = true
 
+	if space != null and not facing_cands.is_empty():
+		facing_cands.sort_custom(func(a, b):
+			var ka: Vector2 = a[0]
+			var kb: Vector2 = b[0]
+			if absf(ka.x - kb.x) > 0.01:
+				return ka.x < kb.x
+			return ka.y < kb.y
+		)
+		var max_chk := mini(facing_cands.size(), 28)
+		var step_c := 1 if facing_cands.size() <= 28 else maxi(1, facing_cands.size() / 28)
+		var checked := 0
+		for ci in range(0, facing_cands.size(), step_c):
+			var c_wp: Vector3 = facing_cands[ci][1]
+			var c_wn: Vector3 = facing_cands[ci][2]
+			var lq := PhysicsRayQueryParameters3D.create(prefer_pos, c_wp + c_wn * 0.018)
+			lq.collision_mask = 1
+			lq.exclude = exclude_rids
+			if space.intersect_ray(lq).is_empty():
+				return {"found": true, "facing": true, "pos": c_wp}
+			checked += 1
+			if checked >= max_chk:
+				break
+		if not back_found:
+			back_pt = facing_cands[0][1]
+			back_found = true
+
 	if facing_found:
 		return {"found": true, "facing": true, "pos": facing_pt}
 
-	# Fine mask fallback (final 1-5%): check facing too!
-	var step := maxi(1, res / 28)
+	# Fine mask fallback (final 1-10%): exact UV point-in-triangle + barycentric world position!
+	# NEVER returns early on a back-facing pixel — scans until a real facing dirty pixel is found!
+	var step := maxi(1, res / 32)
+	var f_u_min := PackedFloat32Array(); var f_u_max := PackedFloat32Array()
+	var f_v_min := PackedFloat32Array(); var f_v_max := PackedFloat32Array()
+	f_u_min.resize(_tri_count); f_u_max.resize(_tri_count)
+	f_v_min.resize(_tri_count); f_v_max.resize(_tri_count)
+	for f in range(_tri_count):
+		var u0 := _mdt.get_vertex_uv(_mdt.get_face_vertex(f, 0))
+		var u1 := _mdt.get_vertex_uv(_mdt.get_face_vertex(f, 1))
+		var u2 := _mdt.get_vertex_uv(_mdt.get_face_vertex(f, 2))
+		f_u_min[f] = minf(u0.x, minf(u1.x, u2.x)) - 0.008
+		f_u_max[f] = maxf(u0.x, maxf(u1.x, u2.x)) + 0.008
+		f_v_min[f] = minf(u0.y, minf(u1.y, u2.y)) - 0.008
+		f_v_max[f] = maxf(u0.y, maxf(u1.y, u2.y)) + 0.008
+
 	for gy in range(0, res, step):
+		var v := (float(gy) + 0.5) / float(res)
 		for gx in range(0, res, step):
-			if _mask_image.get_pixel(gx, gy).r < 0.85:
-				var target_uv := Vector2((float(gx) + 0.5) / float(res), (float(gy) + 0.5) / float(res))
-				var uv_best_d := INF
-				var uv_best_wp := global_position
-				var uv_best_n := Vector3.UP
-				for f in range(_tri_count):
-					var i0 := _mdt.get_face_vertex(f, 0)
-					var i1 := _mdt.get_face_vertex(f, 1)
-					var i2 := _mdt.get_face_vertex(f, 2)
-					var cuv := (_mdt.get_vertex_uv(i0) + _mdt.get_vertex_uv(i1) + _mdt.get_vertex_uv(i2)) / 3.0
-					var dd := cuv.distance_squared_to(target_uv)
-					if dd < uv_best_d:
-						uv_best_d = dd
-						uv_best_wp = to_global((_mdt.get_vertex(i0) + _mdt.get_vertex(i1) + _mdt.get_vertex(i2)) / 3.0)
-						uv_best_n = (g_basis * _mdt.get_face_normal(f)).normalized()
-				var to_c := prefer_pos - uv_best_wp
-				var is_face := uv_best_n.dot(to_c.normalized()) > 0.10 if to_c.length() > 0.05 else true
-				return {"found": true, "facing": is_face, "pos": uv_best_wp}
+			if _mask_image.get_pixel(gx, gy).r >= 0.85:
+				continue
+			var u := (float(gx) + 0.5) / float(res)
+			var found_tri := -1
+			var hit_wp := global_position
+			var hit_n := Vector3.UP
+			for f in range(_tri_count):
+				if u < f_u_min[f] or u > f_u_max[f] or v < f_v_min[f] or v > f_v_max[f]:
+					continue
+				var i0 := _mdt.get_face_vertex(f, 0)
+				var i1 := _mdt.get_face_vertex(f, 1)
+				var i2 := _mdt.get_face_vertex(f, 2)
+				var uv0 := _mdt.get_vertex_uv(i0)
+				var uv1 := _mdt.get_vertex_uv(i1)
+				var uv2 := _mdt.get_vertex_uv(i2)
+				var denom := (uv1.y - uv2.y) * (uv0.x - uv2.x) + (uv2.x - uv1.x) * (uv0.y - uv2.y)
+				if absf(denom) < 1e-6:
+					continue
+				var inv_d := 1.0 / denom
+				var a := ((uv1.y - uv2.y) * (u - uv2.x) + (uv2.x - uv1.x) * (v - uv2.y)) * inv_d
+				var b := ((uv2.y - uv0.y) * (u - uv2.x) + (uv0.x - uv2.x) * (v - uv2.y)) * inv_d
+				var c := 1.0 - a - b
+				if a >= -0.04 and b >= -0.04 and c >= -0.04:
+					a = clampf(a, 0.0, 1.0)
+					b = clampf(b, 0.0, 1.0)
+					c = maxf(0.0, 1.0 - a - b)
+					var wsum := maxf(0.001, a + b + c)
+					var local_p := (_mdt.get_vertex(i0) * a + _mdt.get_vertex(i1) * b + _mdt.get_vertex(i2) * c) / wsum
+					hit_wp = to_global(local_p)
+					hit_n = (g_basis * _mdt.get_face_normal(f)).normalized()
+					found_tri = f
+					break
+			if found_tri < 0:
+				continue
+			if mesh_shape == 2 and maxf(cyl_top_radius, cyl_bottom_radius) < 0.12 and absf(hit_n.y) > 0.65:
+				continue
+			var to_c := prefer_pos - hit_wp
+			var d_c := to_c.length()
+			var is_face := hit_n.dot(to_c.normalized()) > 0.10 if d_c > 0.05 else true
+			if is_face:
+				if space != null:
+					var lq2 := PhysicsRayQueryParameters3D.create(prefer_pos, hit_wp + hit_n * 0.018)
+					lq2.collision_mask = 1
+					lq2.exclude = exclude_rids
+					if space.intersect_ray(lq2).is_empty():
+						return {"found": true, "facing": true, "pos": hit_wp}
+				else:
+					return {"found": true, "facing": true, "pos": hit_wp}
+			if (not back_found) or d_c < back_dist:
+				back_dist = d_c
+				back_pt = hit_wp
+				back_found = true
 
 	if back_found:
 		return {"found": true, "facing": false, "pos": back_pt}
@@ -1235,8 +1485,8 @@ static func _build_bevel_box_mesh(size: Vector3, bevel: float) -> ArrayMesh:
 	]
 
 	var tw := 1.0 / 3.0
-	var th := 0.5
-	var pad := 0.015
+	var th := 0.42 # Leave v=[0.84..1.0] dedicated to bevel strips so bevels NEVER overlap the -Z main face!
+	var pad := 0.014
 
 	for f in faces:
 		var n: Vector3 = f[0]
@@ -1249,11 +1499,11 @@ static func _build_bevel_box_mesh(size: Vector3, bevel: float) -> ArrayMesh:
 			Vector2(tx + pad, ty + th - pad), Vector2(tx + tw - pad, ty + th - pad),
 			Vector2(tx + tw - pad, ty + pad), Vector2(tx + pad, ty + pad), n)
 
-	# 12 chamfered edge strips + 8 corner triangles mapped to center-top tile border
-	var buv0 := Vector2(tw + 0.005, th - 0.005)
-	var buv1 := Vector2(tw * 2.0 - 0.005, th - 0.005)
-	var buv2 := Vector2(tw * 2.0 - 0.005, 0.005)
-	var buv3 := Vector2(tw + 0.005, 0.005)
+	# 12 chamfered edge strips + 8 corner triangles mapped to dedicated bottom strip (v=[0.86..0.98])
+	var buv0 := Vector2(0.02, 0.98)
+	var buv1 := Vector2(0.98, 0.98)
+	var buv2 := Vector2(0.98, 0.86)
+	var buv3 := Vector2(0.02, 0.86)
 
 	# Top 4 edges
 	_emit_quad_cw(st, Vector3(-ix, iy, hz), Vector3(ix, iy, hz), Vector3(ix, hy, iz), Vector3(-ix, hy, iz), buv0, buv1, buv2, buv3, Vector3(0, 1, 1).normalized())
