@@ -626,7 +626,7 @@ func _update_tool_buttons() -> void:
 
 func _on_nozzle_changed(nozzle_name: String, _index: int) -> void:
 	_current_nozzle_name = nozzle_name
-	var orient := "V" if _is_fan_vertical else "H"
+	var orient := "Vertical" if _is_fan_vertical else "Horizontal"
 	nozzle_button.text = "Nozzle [%s]\n%s" % [orient, nozzle_name]
 
 
@@ -634,7 +634,7 @@ func _on_fan_changed(is_vertical: bool) -> void:
 	_is_fan_vertical = is_vertical
 	if _fan_button:
 		_fan_button.text = "Fan: Vertical (R)" if is_vertical else "Fan: Horizontal (R)"
-	var orient := "V" if _is_fan_vertical else "H"
+	var orient := "Vertical" if _is_fan_vertical else "Horizontal"
 	nozzle_button.text = "Nozzle [%s]\n%s" % [orient, _current_nozzle_name]
 
 
