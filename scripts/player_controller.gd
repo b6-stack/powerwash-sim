@@ -1103,13 +1103,13 @@ func _step_bot(delta: float) -> void:
 	var aim_blend := 1.0 - exp(-2.4 * speed_mult * delta)
 	_bot_aim_pos = _bot_aim_pos.lerp(_bot_target_pos, aim_blend)
 
-	# Calm camera-relative sweeping motion (tightens to precision lock for slats & final specks!)
+	# Calm camera-relative sweeping motion (near-zero wobble on precision & lawn-mower lane passes!)
 	var cam_right := camera.global_transform.basis.x if camera else global_transform.basis.x
 	var cam_up := camera.global_transform.basis.y if camera else Vector3.UP
 	var precision := (desired_nozzle <= 1) or _bot_stall_t >= 2.5
-	var sx := 0.06 if precision else 0.28
-	var sy := 0.04 if precision else 0.12
-	var sweep_off := cam_right * (sin(_bot_sweep_t * (1.8 if precision else 1.15)) * sx) + cam_up * (cos(_bot_sweep_t * 0.85) * sy)
+	var sx := 0.04 if precision else 0.16
+	var sy := 0.02 if precision else 0.07
+	var sweep_off := cam_right * (sin(_bot_sweep_t * (1.6 if precision else 1.05)) * sx) + cam_up * (cos(_bot_sweep_t * 0.78) * sy)
 	var aim_pt := _bot_aim_pos + sweep_off
 	var to_tgt := aim_pt - eye
 	var dist := to_tgt.length()
@@ -1184,10 +1184,23 @@ func _step_bot(delta: float) -> void:
 
 	_update_aim_and_fx(delta)
 
+	# Pro Trigger Discipline: probe straight down the crosshair and ONLY spray if actually hitting DIRTY grime!
+	var max_r: float = float(NOZZLES[_nozzle_idx]["range"]) + (float(get_node("/root/GameState").get_washer_range_bonus()) if has_node("/root/GameState") else 0.0)
+	var should_spray: bool = false
 	var cam_fwd := -camera.global_transform.basis.z if camera else -global_transform.basis.z
 	var aim_dot := cam_fwd.dot(to_tgt.normalized()) if dist > 0.05 else 1.0
-	var max_r: float = float(NOZZLES[_nozzle_idx]["range"]) + (float(get_node("/root/GameState").get_washer_range_bonus()) if has_node("/root/GameState") else 0.0)
-	var should_spray: bool = (aim_dot >= 0.86 and dist <= max_r + 0.6)
+	if aim_dot >= 0.90 and dist <= max_r + 0.5 and get_world_3d() != null and camera != null:
+		var p_query := PhysicsRayQueryParameters3D.create(camera.global_position, camera.global_position + cam_fwd * max_r)
+		p_query.collision_mask = 1
+		p_query.exclude = [get_rid()]
+		var p_hit := get_world_3d().direct_space_state.intersect_ray(p_query)
+		if not p_hit.is_empty():
+			var p_col: Object = p_hit["collider"]
+			if p_col is Node:
+				var p_surf := (p_col as Node).get_parent() as CleanableSurface
+				if p_surf != null and not p_surf.is_completed:
+					var probe_rad := float(NOZZLES[_nozzle_idx]["world_radius"]) * 1.15
+					should_spray = p_surf.is_world_point_dirty(p_hit["position"], p_hit["normal"], probe_rad)
 	if should_spray != _is_spraying:
 		set_spraying(should_spray)
 	if _is_spraying:

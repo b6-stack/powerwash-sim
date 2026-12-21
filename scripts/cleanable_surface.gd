@@ -261,15 +261,42 @@ func is_slat_or_detailed() -> bool:
 	return mesh_shape == 4 or mesh_shape == 5 or _tri_count >= 48
 
 
+func is_world_point_dirty(world_pos: Vector3, world_normal: Vector3, check_radius_m: float = 0.25) -> bool:
+	## Fast probe used by the Pro Bot for trigger discipline:
+	## returns true ONLY if real grime (r < 0.85) remains within check_radius_m of this hit!
+	if is_completed or _mdt == null or _mask_image == null or not is_inside_tree():
+		return false
+	var local_pos := to_local(world_pos)
+	var local_norm := (global_transform.basis.inverse() * world_normal).normalized()
+	var m := _world_point_to_uv_and_metrics(local_pos, local_norm)
+	var uv: Vector2 = m["uv"]
+	if uv.x < 0.0:
+		return false
+	var res := mask_resolution
+	var cx := clampi(int(floorf(uv.x * float(res))), 0, res - 1)
+	var cy := clampi(int(floorf(uv.y * float(res))), 0, res - 1)
+	var rx := maxi(1, int(ceilf((check_radius_m / maxf(0.05, float(m["m_per_u"]))) * float(res))))
+	var ry := maxi(1, int(ceilf((check_radius_m / maxf(0.05, float(m["m_per_v"]))) * float(res))))
+	var sx := maxi(1, rx / 2)
+	var sy := maxi(1, ry / 2)
+	for dy in [-ry, -sy, 0, sy, ry]:
+		var py := clampi(cy + dy, 0, res - 1)
+		for dx in [-rx, -sx, 0, sx, rx]:
+			var px := clampi(cx + dx, 0, res - 1)
+			if _mask_image.get_pixel(px, py).r < 0.85:
+				return true
+	return false
+
+
 func get_dirty_world_point(prefer_pos: Vector3) -> Vector3:
-	## Returns a real remaining dirty world-space point on this surface so the Auto-Clean Bot
-	## actively hunts down uncleaned patches — including in-between slats & inner edges!
+	## Returns the next dirty world-space point using an orderly pro row-sweep order
+	## (top-to-bottom, left-to-right across facing faces) so cleaning is systematic & efficient!
 	if is_completed or _mdt == null or _mask_image == null or _tri_count <= 0:
 		return global_position
 	var res := mask_resolution
 	var g_basis := global_transform.basis
 	var best_pt := Vector3.ZERO
-	var best_score := INF
+	var best_key := Vector2(INF, INF) # (row_band, horizontal_pos)
 	var found := false
 	var any_pt := Vector3.ZERO
 	var any_dist := INF
@@ -277,6 +304,12 @@ func get_dirty_world_point(prefer_pos: Vector3) -> Vector3:
 
 	# Scan ALL triangles on small/slat meshes so hidden inner slats are never skipped!
 	var tri_step := 1 if (_tri_count <= 140 or mesh_shape == 4) else maxi(1, _tri_count / 64)
+	# Establish consistent horizontal "left-to-right" axis relative to the bot's viewpoint
+	var to_obj := (global_position - prefer_pos)
+	var cam_fwd := Vector3(to_obj.x, 0.0, to_obj.z)
+	cam_fwd = cam_fwd.normalized() if cam_fwd.length_squared() > 0.01 else Vector3.FORWARD
+	var right_ax := cam_fwd.cross(Vector3.UP).normalized()
+
 	for f in range(0, _tri_count, tri_step):
 		var i0 := _mdt.get_face_vertex(f, 0)
 		var i1 := _mdt.get_face_vertex(f, 1)
@@ -300,19 +333,24 @@ func get_dirty_world_point(prefer_pos: Vector3) -> Vector3:
 					any_dist = d
 					any_pt = wp
 					any_found = true
-				# Strongly prefer dirty faces actually facing the Bot so rays hit instead of passing through gaps!
 				var facing := world_n.dot(to_cam.normalized()) if d > 0.05 else 1.0
 				if facing > 0.08:
-					var score := d * (1.25 - facing * 0.45)
-					if score < best_score:
-						best_score = score
+					# Pro lawn-mower order: top-to-bottom in 0.45m horizontal bands, then left-to-right!
+					var row_band := -floorf(wp.y / 0.45)
+					var horiz_key := (wp - global_position).dot(right_ax)
+					# Alternate sweep direction every other band (boustrophedon lawn-mower sweep!)
+					if posmod(int(absf(row_band)), 2) == 1:
+						horiz_key = -horiz_key
+					var cand_key := Vector2(row_band, horiz_key)
+					if (not found) or cand_key.x < best_key.x - 0.01 or (absf(cand_key.x - best_key.x) <= 0.01 and cand_key.y < best_key.y):
+						best_key = cand_key
 						best_pt = wp
 						found = true
 	if found:
 		return best_pt
 
 	# Fine-grid mask scan for the final 1-5% tucked inside slats/chamfers!
-	var step := maxi(1, res / 24)
+	var step := maxi(1, res / 28)
 	for gy in range(0, res, step):
 		for gx in range(0, res, step):
 			if _mask_image.get_pixel(gx, gy).r < 0.85:
