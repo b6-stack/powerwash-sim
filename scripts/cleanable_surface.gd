@@ -50,6 +50,8 @@ var _tri_count: int = 0
 var _dirty_tex: bool = false
 var _cleaned_count: int = 0
 var _total_pixels: int = 0
+var _total_reachable: int = 0
+var _reach_baked: bool = false
 var _flash_timer: float = 0.0
 var _world_span: float = 2.0 ## Approximate meters per full UV tile for consistent world-space spray size.
 var _vision_mode: int = 0
@@ -84,6 +86,9 @@ func _ready() -> void:
 	_setup_mesh()
 	_setup_mask_and_material()
 	_ensure_collision()
+	if not is_glass:
+		# Defer 1 frame so sibling colliders are in the physics world before occlusion probing!
+		call_deferred("_bake_reachability_deferred")
 
 
 func _process(delta: float) -> void:
@@ -191,6 +196,7 @@ func _setup_mask_and_material() -> void:
 	_has_wet_pixels = false
 	_mask_texture = ImageTexture.create_from_image(_mask_image)
 	_total_pixels = mask_resolution * mask_resolution
+	_total_reachable = _total_pixels
 
 	_shader_mat = ShaderMaterial.new()
 	_shader_mat.shader = preload("res://shaders/cleanable_glass.gdshader") if is_glass else preload("res://shaders/cleanable_surface.gdshader")
@@ -241,9 +247,147 @@ func _ensure_collision() -> void:
 func get_clean_ratio() -> float:
 	if is_completed:
 		return 1.0
-	if _total_pixels <= 0:
+	var denom := _total_reachable if _total_reachable > 0 else _total_pixels
+	if denom <= 0:
 		return 0.0
-	return clampf(float(_cleaned_count) / float(_total_pixels), 0.0, 1.0)
+	return clampf(float(_cleaned_count) / float(denom), 0.0, 1.0)
+
+
+func _bake_reachability_deferred() -> void:
+	if is_inside_tree() and get_tree() != null:
+		await get_tree().physics_frame
+	if is_inside_tree() and not is_completed and not _reach_baked:
+		bake_reachability(true)
+
+
+func bake_reachability(use_physics_probe: bool = true) -> Dictionary:
+	## Marks physically unreachable pixels (buried bottoms, low furniture undersides,
+	## tight inner slat gaps, flush wall backs, and empty UV gutters) as excluded
+	## so progress %, Clean-o-Vision, and the Bot ONLY count reachable grime!
+	if _reach_baked or is_glass or _mdt == null or _mask_image == null or _tri_count <= 0:
+		return {"reachable": _total_reachable, "total": _total_pixels, "excluded": 0, "skipped_faces": 0}
+	_reach_baked = true
+
+	var res := mask_resolution
+	var total := res * res
+	var reach_buf := PackedByteArray()
+	reach_buf.resize(total)
+	reach_buf.fill(0)
+
+	var space: PhysicsDirectSpaceState3D = null
+	if use_physics_probe and is_inside_tree() and get_world_3d() != null:
+		space = get_world_3d().direct_space_state
+
+	var g_basis := global_transform.basis
+	var skipped_faces := 0
+	var reachable_faces := 0
+
+	# Track a geometric-only pass too in case aggressive probing ever hits too much on a tiny prop
+	var geo_buf := PackedByteArray()
+	geo_buf.resize(total)
+	geo_buf.fill(0)
+
+	for f in range(_tri_count):
+		var i0 := _mdt.get_face_vertex(f, 0)
+		var i1 := _mdt.get_face_vertex(f, 1)
+		var i2 := _mdt.get_face_vertex(f, 2)
+		var v0 := _mdt.get_vertex(i0)
+		var v1 := _mdt.get_vertex(i1)
+		var v2 := _mdt.get_vertex(i2)
+		var uv0 := _mdt.get_vertex_uv(i0)
+		var uv1 := _mdt.get_vertex_uv(i1)
+		var uv2 := _mdt.get_vertex_uv(i2)
+		var wc := to_global((v0 + v1 + v2) / 3.0)
+		var wn := (g_basis * _mdt.get_face_normal(f)).normalized()
+
+		# Geometric filter: buried floor-touching bottoms & low furniture undersides (< 0.36m)
+		var buried_bottom := (wn.y < -0.65 and wc.y <= 0.16) or (wn.y < -0.78 and wc.y <= 0.36)
+		if buried_bottom:
+			skipped_faces += 1
+			continue
+
+		_rasterize_tri_uv(geo_buf, res, uv0, uv1, uv2)
+
+		# Occlusion probe: catches inner lounger/bench slat gaps (2.5cm apart!) and flush wall backs!
+		var occluded := false
+		if space != null:
+			var p_start := wc + wn * 0.008
+			var p_end := wc + wn * 0.090
+			var q := PhysicsRayQueryParameters3D.create(p_start, p_end)
+			q.collision_mask = 1
+			q.hit_back_faces = false
+			var hit := space.intersect_ray(q)
+			if not hit.is_empty():
+				occluded = true
+
+		if occluded:
+			skipped_faces += 1
+			continue
+
+		reachable_faces += 1
+		_rasterize_tri_uv(reach_buf, res, uv0, uv1, uv2)
+
+	var reach_count := 0
+	for i in range(total):
+		if reach_buf[i] == 1:
+			reach_count += 1
+
+	var geo_count := 0
+	for i in range(total):
+		if geo_buf[i] == 1:
+			geo_count += 1
+
+	# Safety fallback: never wipe out > 92% of a mesh if a tiny part sits nested inside another collider
+	var final_buf := reach_buf
+	var final_reach := reach_count
+	if reachable_faces == 0 or (geo_count > 0 and float(reach_count) < float(geo_count) * 0.12):
+		final_buf = geo_buf
+		final_reach = geo_count
+	if final_reach <= 0:
+		return {"reachable": _total_pixels, "total": _total_pixels, "excluded": 0, "skipped_faces": skipped_faces}
+
+	var excluded := 0
+	var new_cleaned := 0
+	for y in range(res):
+		var row_off := y * res
+		for x in range(res):
+			var idx := row_off + x
+			var px := _mask_image.get_pixel(x, y)
+			if final_buf[idx] == 0:
+				if px.r < 0.99:
+					_mask_image.set_pixel(x, y, Color(1.0, 0.0, 0.0, 0.0))
+				excluded += 1
+			elif px.r >= 0.85:
+				new_cleaned += 1
+
+	_total_reachable = maxi(1, final_reach)
+	_cleaned_count = new_cleaned
+	_dirty_tex = true
+	return {"reachable": _total_reachable, "total": total, "excluded": excluded, "skipped_faces": skipped_faces}
+
+
+static func _rasterize_tri_uv(buf: PackedByteArray, res: int, uv0: Vector2, uv1: Vector2, uv2: Vector2) -> void:
+	var p0 := uv0 * float(res)
+	var p1 := uv1 * float(res)
+	var p2 := uv2 * float(res)
+	var min_x := clampi(int(floorf(minf(p0.x, minf(p1.x, p2.x)))) - 1, 0, res - 1)
+	var max_x := clampi(int(ceilf(maxf(p0.x, maxf(p1.x, p2.x)))) + 1, 0, res - 1)
+	var min_y := clampi(int(floorf(minf(p0.y, minf(p1.y, p2.y)))) - 1, 0, res - 1)
+	var max_y := clampi(int(ceilf(maxf(p0.y, maxf(p1.y, p2.y)))) + 1, 0, res - 1)
+	var denom := (p1.y - p2.y) * (p0.x - p2.x) + (p2.x - p1.x) * (p0.y - p2.y)
+	if absf(denom) < 1e-5:
+		return
+	var inv_d := 1.0 / denom
+	for y in range(min_y, max_y + 1):
+		var py := float(y) + 0.5
+		var row_off := y * res
+		for x in range(min_x, max_x + 1):
+			var px := float(x) + 0.5
+			var a := ((p1.y - p2.y) * (px - p2.x) + (p2.x - p1.x) * (py - p2.y)) * inv_d
+			var b := ((p2.y - p0.y) * (px - p2.x) + (p0.x - p2.x) * (py - p2.y)) * inv_d
+			var c := 1.0 - a - b
+			if a >= -0.06 and b >= -0.06 and c >= -0.06:
+				buf[row_off + x] = 1
 
 
 func get_world_bounds_info() -> Dictionary:
@@ -782,7 +926,7 @@ func _complete_surface() -> void:
 			_mask_image.set_pixel(x, y, Color(1.0, 0.0, 0.0, w))
 	_mask_texture.update(_mask_image)
 	_dirty_tex = false
-	_cleaned_count = _total_pixels
+	_cleaned_count = _total_reachable if _total_reachable > 0 else _total_pixels
 	_flash_timer = 1.0
 	if _vision_mat:
 		_vision_mat.set_shader_parameter("is_completed", 1.0)
