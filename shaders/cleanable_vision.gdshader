@@ -3,12 +3,9 @@ render_mode blend_mix, depth_draw_never, cull_back, unshaded, fog_disabled;
 
 // Dedicated see-through Clean-o-Vision shader:
 //   - cull_back: properly culls back faces
-//   - fog_disabled: keeps glowing grime & wireframe at 100% crisp full contrast up close!
+//   - fog_disabled: keeps grime & wireframe readable against cool muted slate depth fog
+//   - Soft, eye-friendly customizable palettes (Soft Blue, Mint Sage, Warm Sand)
 //   - Short distance cutoff (6.0m fade -> 10.5m hard discard): prevents long-range landscape x-ray
-//   - Mode 1 (Thermal):   Clean areas are completely invisible (discarded);
-//                         remaining grime glows bright high-contrast neon amber/yellow-hot!
-//   - Mode 2 (Wireframe): Clean areas are see-through with crisp bright cyan wireframe lines;
-//                         remaining grime glows vivid hot orange-yellow!
 
 uniform sampler2D mask_tex : filter_linear, repeat_disable;
 uniform float vision_mode = 1.0; // 1.0 = Thermal (invisible clean), 2.0 = See-through Wireframe
@@ -16,6 +13,9 @@ uniform float is_glass = 0.0;
 uniform float is_completed = 0.0;
 uniform float max_dist = 10.5;
 uniform float fade_start = 6.0;
+uniform vec3 grime_low = vec3(0.36, 0.70, 0.96);
+uniform vec3 grime_high = vec3(0.76, 0.92, 1.00);
+uniform vec3 wire_col = vec3(0.34, 0.58, 0.78);
 
 varying vec3 v_world_pos;
 varying vec3 v_world_normal;
@@ -50,41 +50,38 @@ void fragment() {
 	float is_dirty = smoothstep(0.08, 0.24, dirt_amt) * (1.0 - is_completed);
 
 	if (vision_mode < 1.5) {
-		// MODE 1: THERMAL — clean parts are 100% invisible; vivid thermal glow on grime!
+		// MODE 1: SOFT THERMAL — clean parts 100% invisible; calm high-contrast grime glow
 		if (is_dirty < 0.05) {
 			discard;
 		}
-		float pulse = 0.94 + 0.06 * sin(TIME * 4.5);
-		// Cool thermal edge (magenta-orange) -> blazing yellow-white core on thick grime/sludge
-		vec3 thin_col = vec3(1.0, 0.36, 0.14);
-		vec3 thick_col = vec3(1.0, 0.94, 0.22);
-		vec3 grime_col = mix(thin_col, thick_col, clamp(is_dirty * 0.85 + sludge * 0.55, 0.0, 1.0));
-		ALBEDO = grime_col * (1.05 + 0.35 * is_dirty) * pulse;
-		ALPHA = clamp((0.82 + is_dirty * 0.18) * dist_fade, 0.0, 1.0);
+		float gentle_pulse = 0.96 + 0.04 * sin(TIME * 2.8);
+		vec3 gcol = mix(grime_low, grime_high, clamp(is_dirty * 0.75 + sludge * 0.45, 0.0, 1.0));
+		ALBEDO = gcol * gentle_pulse;
+		ALPHA = clamp((0.76 + is_dirty * 0.20) * dist_fade, 0.0, 0.94);
 	} else {
-		// MODE 2: WIREFRAME — crisp cyan see-through grid + hot neon orange/yellow grime!
+		// MODE 2: WIREFRAME — see-through soft grid + calm glowing grime
 		if (is_dirty >= 0.05) {
-			vec3 grime_col = mix(vec3(1.0, 0.32, 0.18), vec3(1.0, 0.92, 0.22), clamp(is_dirty * 0.75 + sludge * 0.55, 0.0, 1.0));
-			ALBEDO = grime_col * 1.15;
-			ALPHA = clamp((0.86 + is_dirty * 0.14) * dist_fade, 0.0, 1.0);
+			vec3 gcol = mix(grime_low, grime_high, clamp(is_dirty * 0.75 + sludge * 0.45, 0.0, 1.0));
+			ALBEDO = gcol;
+			ALPHA = clamp((0.80 + is_dirty * 0.16) * dist_fade, 0.0, 0.94);
 		} else {
 			vec2 w_uv = get_world_uv(v_world_pos, v_world_normal);
 			vec2 g = abs(fract(w_uv * 2.0 - 0.5) - 0.5);
 			float fw = max(fwidth(w_uv.x * 2.0), fwidth(w_uv.y * 2.0));
-			float lw = clamp(fw * 1.35, 0.022, 0.090);
+			float lw = clamp(fw * 1.30, 0.020, 0.085);
 			float grid = 1.0 - smoothstep(0.0, lw, min(g.x, g.y));
 
 			vec2 uv_cell = is_glass > 0.5 ? UV : fract(UV * vec2(3.0, 2.0));
 			vec2 ug = min(uv_cell, 1.0 - uv_cell);
-			float edge = 1.0 - smoothstep(0.0, 0.026, min(ug.x, ug.y));
+			float edge = 1.0 - smoothstep(0.0, 0.024, min(ug.x, ug.y));
 
-			float wire = max(grid * 0.70, edge * 0.95);
+			float wire = max(grid * 0.62, edge * 0.88);
 			if (wire < 0.08) {
 				discard;
 			}
-			float fade = mix(0.76, 0.22, is_completed) * dist_fade;
-			ALBEDO = mix(vec3(0.24, 0.86, 1.0), vec3(0.45, 0.65, 0.78), is_completed);
-			ALPHA = clamp(wire * fade, 0.0, 0.82);
+			float fade = mix(0.62, 0.18, is_completed) * dist_fade;
+			ALBEDO = mix(wire_col, vec3(0.42, 0.52, 0.62), is_completed);
+			ALPHA = clamp(wire * fade, 0.0, 0.68);
 		}
 	}
 }

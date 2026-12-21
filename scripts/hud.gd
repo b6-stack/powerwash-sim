@@ -36,7 +36,10 @@ var _timer_label: Label
 var _menu_button: Button
 var _vision_button: Button
 var _vision_swap_button: Button
-var _vision_mode: int = 0 # 0: Off, 1: Thermal B&W, 2: Wireframe
+var _vision_color_button: Button
+var _vignette_rect: ColorRect
+var _vignette_mat: ShaderMaterial
+var _vision_mode: int = 0 # 0: Off, 1: Soft Thermal, 2: Wireframe
 var _world_env: WorldEnvironment
 var _env_saved: bool = false
 var _orig_adj_enabled: bool = false
@@ -129,6 +132,18 @@ func _setup_pause_menu() -> void:
 
 
 func _setup_extra_hud() -> void:
+	# Soft optical-lens vignette behind HUD controls (shown while Clean-o-Vision is active)
+	_vignette_rect = ColorRect.new()
+	_vignette_rect.name = "VisionVignette"
+	_vignette_rect.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_vignette_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_vignette_rect.visible = false
+	_vignette_mat = ShaderMaterial.new()
+	_vignette_mat.shader = preload("res://shaders/vision_vignette.gdshader")
+	_vignette_rect.material = _vignette_mat
+	add_child(_vignette_rect)
+	move_child(_vignette_rect, 0)
+
 	# Dynamic target readout centered just below the crosshair
 	_target_label = Label.new()
 	_target_label.name = "TargetLabel"
@@ -191,7 +206,7 @@ func _setup_extra_hud() -> void:
 	_vision_button.pressed.connect(cycle_vision_mode)
 	top_safe.add_child(_vision_button)
 
-	# Quick swap button between Thermal B&W and Wireframe (shown when Clean-o-Vision is active)
+	# Quick swap button between Thermal and Wireframe (shown when Clean-o-Vision is active)
 	_vision_swap_button = Button.new()
 	_vision_swap_button.name = "VisionSwapButton"
 	_vision_swap_button.set_anchors_preset(Control.PRESET_TOP_RIGHT)
@@ -200,11 +215,26 @@ func _setup_extra_hud() -> void:
 	_vision_swap_button.offset_top = 48.0
 	_vision_swap_button.offset_bottom = 84.0
 	_vision_swap_button.focus_mode = Control.FOCUS_NONE
-	_vision_swap_button.text = "Swap: Wireframe (B)"
+	_vision_swap_button.text = "⇄ Wireframe (B)"
 	_vision_swap_button.add_theme_font_size_override("font_size", 13)
 	_vision_swap_button.visible = false
 	_vision_swap_button.pressed.connect(swap_vision_style)
 	top_safe.add_child(_vision_swap_button)
+
+	# Vision color palette button right below Swap (cycles Soft Blue / Mint Sage / Warm Sand)
+	_vision_color_button = Button.new()
+	_vision_color_button.name = "VisionColorButton"
+	_vision_color_button.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	_vision_color_button.offset_left = -316.0
+	_vision_color_button.offset_right = -132.0
+	_vision_color_button.offset_top = 88.0
+	_vision_color_button.offset_bottom = 122.0
+	_vision_color_button.focus_mode = Control.FOCUS_NONE
+	_vision_color_button.text = "Color: Soft Blue (C)"
+	_vision_color_button.add_theme_font_size_override("font_size", 13)
+	_vision_color_button.visible = false
+	_vision_color_button.pressed.connect(cycle_vision_palette)
+	top_safe.add_child(_vision_color_button)
 
 	# Tool selector bar centered along bottom edge (Washer / Bucket / Soap / Mop)
 	var tool_bar := HBoxContainer.new()
@@ -314,11 +344,29 @@ func swap_vision_style() -> void:
 		set_vision_mode(1)
 
 
+func cycle_vision_palette() -> void:
+	if has_node("/root/GameState"):
+		var gs = get_node("/root/GameState")
+		gs.set_option_vision_palette(int(gs.vision_palette) + 1)
+	set_vision_mode(_vision_mode)
+
+
 func set_vision_mode(mode: int) -> void:
 	_vision_mode = clampi(mode, 0, 2)
 	for s in _surfaces:
 		if is_instance_valid(s):
 			s.set_vision_mode(_vision_mode)
+
+	var pal_name := "Soft Blue"
+	var fog_col := Color(0.09, 0.13, 0.20)
+	var vig_col := Color(0.03, 0.08, 0.16)
+	var accent_col := Color(0.48, 0.80, 1.0)
+	if has_node("/root/GameState"):
+		var pal: Dictionary = get_node("/root/GameState").get_vision_palette()
+		pal_name = str(pal["name"])
+		fog_col = pal["fog"]
+		vig_col = pal["vig"]
+		accent_col = pal["grime_high"]
 
 	# Also desaturate & dim non-cleanable scene geometry (water, sky, backdrop) via WorldEnvironment
 	if _world_env == null and get_tree().current_scene != null:
@@ -340,15 +388,13 @@ func set_vision_mode(mode: int) -> void:
 			_orig_fog_aerial = env.fog_aerial_perspective
 			_orig_fog_sky_affect = env.fog_sky_affect
 		if _vision_mode > 0:
-			# Keep brightness HIGH so neon thermal & cyan wireframe stay super vibrant and readable!
-			# Use cool muted slate depth fog (0% fog up to 6m, fades landscape cleanly by 11.5m).
 			env.adjustment_enabled = true
-			env.adjustment_saturation = 0.92 if _vision_mode == 1 else 1.05
-			env.adjustment_brightness = 0.92
-			env.adjustment_contrast = 1.15
+			env.adjustment_saturation = 0.85
+			env.adjustment_brightness = 0.90
+			env.adjustment_contrast = 1.10
 			env.fog_enabled = true
 			env.fog_mode = Environment.FOG_MODE_DEPTH
-			env.fog_light_color = Color(0.11, 0.14, 0.21) if _vision_mode == 1 else Color(0.06, 0.10, 0.16)
+			env.fog_light_color = fog_col
 			env.fog_depth_begin = 6.0
 			env.fog_depth_end = 11.5
 			env.fog_aerial_perspective = 0.0
@@ -367,19 +413,29 @@ func set_vision_mode(mode: int) -> void:
 			env.fog_aerial_perspective = _orig_fog_aerial
 			env.fog_sky_affect = _orig_fog_sky_affect
 
+	if _vignette_rect:
+		_vignette_rect.visible = (_vision_mode > 0)
+		if _vignette_mat:
+			_vignette_mat.set_shader_parameter("tint_color", vig_col)
+			_vignette_mat.set_shader_parameter("intensity", 0.58 if _vision_mode == 1 else 0.52)
+
 	if _vision_button:
 		if _vision_mode == 0:
 			_vision_button.text = "Vision: Off (V)"
 			_vision_button.modulate = Color(1.0, 1.0, 1.0)
 		elif _vision_mode == 1:
 			_vision_button.text = "Vision: Thermal"
-			_vision_button.modulate = Color(1.0, 0.72, 0.28)
+			_vision_button.modulate = accent_col
 		else:
 			_vision_button.text = "Vision: Wireframe"
-			_vision_button.modulate = Color(0.45, 0.92, 1.0)
+			_vision_button.modulate = accent_col
 	if _vision_swap_button:
 		_vision_swap_button.visible = (_vision_mode > 0)
 		_vision_swap_button.text = "⇄ Wireframe (B)" if _vision_mode == 1 else "⇄ Thermal (B)"
+	if _vision_color_button:
+		_vision_color_button.visible = (_vision_mode > 0)
+		_vision_color_button.text = "Color: %s (C)" % pal_name
+		_vision_color_button.modulate = accent_col
 	_update_timer_display()
 
 
@@ -389,22 +445,25 @@ func _update_timer_display() -> void:
 	var limit := 0.0
 	var pay := 250
 	var v_mult := 3.0
+	var is_fp := false
 	if has_node("/root/GameState"):
 		var gs = get_node("/root/GameState")
 		limit = float(gs.time_limit)
+		is_fp = bool(gs.free_play)
 		pay = int(round(float(gs.base_pay) * _get_clean_ratio()))
 		v_mult = gs.get_vision_time_mult()
 	var badge := ("  [%.1fx]" % v_mult) if _vision_mode > 0 else ""
+	var pay_txt := "FREE PLAY" if is_fp else ("$%d" % pay)
 	if limit > 0.0:
 		var rem := maxf(0.0, limit - _elapsed_sec)
-		_timer_label.text = "%d:%02d  •  $%d%s" % [int(rem) / 60, int(rem) % 60, pay, badge]
+		_timer_label.text = "%d:%02d  •  %s%s" % [int(rem) / 60, int(rem) % 60, pay_txt, badge]
 		if _vision_mode > 0:
-			_timer_label.add_theme_color_override("font_color", Color(1.0, 0.62, 0.20))
+			_timer_label.add_theme_color_override("font_color", Color(0.68, 0.88, 1.0))
 		else:
 			_timer_label.add_theme_color_override("font_color", Color(1.0, 0.72, 0.25) if rem <= 30.0 else Color(0.95, 0.98, 1.0))
 	else:
-		_timer_label.text = "%d:%02d  •  $%d%s" % [int(_elapsed_sec) / 60, int(_elapsed_sec) % 60, pay, badge]
-		_timer_label.add_theme_color_override("font_color", Color(1.0, 0.62, 0.20) if _vision_mode > 0 else Color(0.95, 0.98, 1.0))
+		_timer_label.text = "%d:%02d  •  %s%s" % [int(_elapsed_sec) / 60, int(_elapsed_sec) % 60, pay_txt, badge]
+		_timer_label.add_theme_color_override("font_color", Color(0.68, 0.88, 1.0) if _vision_mode > 0 else (Color(0.55, 0.92, 0.80) if is_fp else Color(0.95, 0.98, 1.0)))
 
 
 func _finish_job(title_txt: String) -> void:
@@ -433,6 +492,10 @@ func _input(event: InputEvent) -> void:
 			return
 		elif ke.keycode == KEY_B and _vision_mode > 0:
 			swap_vision_style()
+			get_viewport().set_input_as_handled()
+			return
+		elif ke.keycode == KEY_C and _vision_mode > 0:
+			cycle_vision_palette()
 			get_viewport().set_input_as_handled()
 			return
 	if event is InputEventScreenTouch:
@@ -503,6 +566,8 @@ func _is_ui_button_at(pos: Vector2) -> bool:
 	if _vision_button and _vision_button.visible and _vision_button.get_global_rect().has_point(pos):
 		return true
 	if _vision_swap_button and _vision_swap_button.visible and _vision_swap_button.get_global_rect().has_point(pos):
+		return true
+	if _vision_color_button and _vision_color_button.visible and _vision_color_button.get_global_rect().has_point(pos):
 		return true
 	for tb in _tool_buttons:
 		if tb.visible and tb.get_global_rect().has_point(pos):

@@ -3,7 +3,34 @@ extends Node
 ## Global game state, persistent options, bankroll, scoring, and job configuration.
 
 const SAVE_PATH := "user://powerwash_save.cfg"
-const APP_VERSION := "v0.9.4"
+const APP_VERSION := "v0.9.5"
+
+const VISION_PALETTES := [
+	{
+		"name": "Soft Blue",
+		"grime_low": Color(0.36, 0.70, 0.96),
+		"grime_high": Color(0.76, 0.92, 1.00),
+		"wire": Color(0.34, 0.58, 0.78),
+		"fog": Color(0.09, 0.13, 0.20),
+		"vig": Color(0.03, 0.08, 0.16),
+	},
+	{
+		"name": "Mint Sage",
+		"grime_low": Color(0.36, 0.80, 0.68),
+		"grime_high": Color(0.76, 0.96, 0.88),
+		"wire": Color(0.28, 0.56, 0.54),
+		"fog": Color(0.08, 0.14, 0.14),
+		"vig": Color(0.03, 0.11, 0.11),
+	},
+	{
+		"name": "Warm Sand",
+		"grime_low": Color(0.88, 0.70, 0.46),
+		"grime_high": Color(0.99, 0.92, 0.76),
+		"wire": Color(0.46, 0.52, 0.62),
+		"fog": Color(0.11, 0.12, 0.15),
+		"vig": Color(0.07, 0.07, 0.10),
+	},
+]
 
 const STORE_ITEMS := [
 	{
@@ -143,9 +170,11 @@ var look_sensitivity: float = 1.0
 var move_speed: float = 4.2
 var invert_y: bool = false
 var touch_controls_mode: int = 0 # 0: Auto, 1: Always On, 2: Off
+var vision_palette: int = 0 # 0: Soft Blue, 1: Mint Sage, 2: Warm Sand
 
 # Active job configuration
 var mode: String = "fixed" # "fixed" | "procedural"
+var free_play: bool = false # Temporary all-max-upgrades sandbox mode (no cash payout)
 var current_level_id: String = "backyard"
 var current_title: String = "Backyard Patio & House"
 var proc_theme: String = "office_courtyard"
@@ -285,6 +314,16 @@ func set_option_touch_mode(m: int) -> void:
 	save_data()
 
 
+func set_option_vision_palette(idx: int) -> void:
+	vision_palette = posmod(idx, VISION_PALETTES.size())
+	settings_changed.emit()
+	save_data()
+
+
+func get_vision_palette() -> Dictionary:
+	return VISION_PALETTES[clampi(vision_palette, 0, VISION_PALETTES.size() - 1)]
+
+
 func should_show_touch_controls() -> bool:
 	if touch_controls_mode == 1:
 		return true
@@ -297,6 +336,7 @@ func start_fixed_level(level_id: String) -> void:
 	for lv in FIXED_LEVELS:
 		if lv["id"] == level_id:
 			mode = "fixed"
+			free_play = false
 			current_level_id = lv["id"]
 			current_title = lv["title"]
 			proc_theme = lv["theme"]
@@ -311,7 +351,7 @@ func start_fixed_level(level_id: String) -> void:
 			return
 
 
-func start_procedural_level(theme: String, density: float, dirt_level: float, limit_sec: float, seed_val: int, scale_mult: float = 1.5, pool_mode: String = "auto") -> void:
+func start_procedural_level(theme: String, density: float, dirt_level: float, limit_sec: float, seed_val: int, scale_mult: float = 1.5, pool_mode: String = "auto", is_free_play: bool = false) -> void:
 	var themes := ["office_courtyard", "city_alley", "restaurant_exterior", "backyard"]
 	if theme == "random" or theme == "":
 		var rng := RandomNumberGenerator.new()
@@ -324,6 +364,7 @@ func start_procedural_level(theme: String, density: float, dirt_level: float, li
 		seed_val = rng.randi_range(100, 999999)
 
 	mode = "procedural"
+	free_play = is_free_play
 	current_level_id = "proc_%s_%d" % [theme, seed_val]
 	proc_theme = theme
 	proc_seed = seed_val
@@ -332,7 +373,9 @@ func start_procedural_level(theme: String, density: float, dirt_level: float, li
 	proc_scale = clampf(scale_mult, 1.0, 2.2)
 	proc_pool_mode = pool_mode
 	# limit_sec == -1.0 means Auto-Realistic time calculated from theme, scale, density & dirt!
-	if limit_sec < 0.0:
+	if is_free_play:
+		time_limit = 0.0
+	elif limit_sec < 0.0:
 		var base_at_18 := 38.0
 		match theme:
 			"city_alley":
@@ -354,8 +397,8 @@ func start_procedural_level(theme: String, density: float, dirt_level: float, li
 		"restaurant_exterior": "Restaurant Patio",
 		"backyard": "Backyard Estate",
 	}
-	current_title = "Procedural %s #%d" % [theme_labels.get(theme, theme), seed_val % 1000]
-	base_pay = int(round(300.0 * density * (0.7 + 0.3 * proc_scale) * (0.75 + 0.25 * dirt_level) * (1.2 if limit_sec > 0.0 else 1.0)))
+	current_title = "Procedural %s #%d%s" % [theme_labels.get(theme, theme), seed_val % 1000, " (Free Play)" if is_free_play else ""]
+	base_pay = 0 if is_free_play else int(round(300.0 * density * (0.7 + 0.3 * proc_scale) * (0.75 + 0.25 * dirt_level) * (1.2 if limit_sec > 0.0 else 1.0)))
 	_transition_to_scene("res://scenes/procedural_level.tscn", "Generating %s..." % current_title)
 
 
@@ -370,6 +413,7 @@ func restart_current_level() -> void:
 
 
 func return_to_menu() -> void:
+	free_play = false
 	_transition_to_scene("res://scenes/start_menu.tscn", "Returning to Menu...")
 
 
@@ -406,6 +450,8 @@ func calculate_reward(clean_ratio: float, elapsed_sec: float, limit_sec: float, 
 
 
 func record_job_result(reward: Dictionary) -> void:
+	if free_play:
+		return
 	var cash := int(reward.get("total_cash", 0))
 	var score := int(reward.get("score", 0))
 	money += cash
@@ -418,6 +464,10 @@ func record_job_result(reward: Dictionary) -> void:
 
 
 func get_upgrade_level(id: String) -> int:
+	if free_play:
+		for item in STORE_ITEMS:
+			if item["id"] == id:
+				return int(item["max_level"])
 	return int(upgrade_levels.get(id, 0))
 
 
@@ -514,6 +564,7 @@ func save_data() -> void:
 	cfg.set_value("options", "move_speed", move_speed)
 	cfg.set_value("options", "invert_y", invert_y)
 	cfg.set_value("options", "touch_controls_mode", touch_controls_mode)
+	cfg.set_value("options", "vision_palette", vision_palette)
 	cfg.save(SAVE_PATH)
 
 
@@ -532,3 +583,4 @@ func load_data() -> void:
 	move_speed = float(cfg.get_value("options", "move_speed", 4.2))
 	invert_y = bool(cfg.get_value("options", "invert_y", false))
 	touch_controls_mode = int(cfg.get_value("options", "touch_controls_mode", 0))
+	vision_palette = clampi(int(cfg.get_value("options", "vision_palette", 0)), 0, VISION_PALETTES.size() - 1)

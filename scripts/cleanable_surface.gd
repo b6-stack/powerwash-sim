@@ -68,6 +68,11 @@ func set_vision_mode(mode: int) -> void:
 		_vision_mat.set_shader_parameter("is_glass", 1.0 if is_glass else 0.0)
 	_vision_mat.set_shader_parameter("vision_mode", float(mode))
 	_vision_mat.set_shader_parameter("is_completed", 1.0 if is_completed else 0.0)
+	if has_node("/root/GameState"):
+		var pal: Dictionary = get_node("/root/GameState").get_vision_palette()
+		_vision_mat.set_shader_parameter("grime_low", pal["grime_low"])
+		_vision_mat.set_shader_parameter("grime_high", pal["grime_high"])
+		_vision_mat.set_shader_parameter("wire_col", pal["wire"])
 	material_override = _vision_mat
 
 

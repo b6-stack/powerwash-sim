@@ -19,6 +19,7 @@ var _density_opt: OptionButton
 var _dirt_opt: OptionButton
 var _time_opt: OptionButton
 var _seed_edit: LineEdit
+var _free_play_chk: CheckBox
 
 # Option controls
 var _vol_slider: HSlider
@@ -29,11 +30,14 @@ var _speed_slider: HSlider
 var _speed_val: Label
 var _invert_chk: CheckBox
 var _touch_opt: OptionButton
+var _vision_pal_opt: OptionButton
 
 
 func _ready() -> void:
 	get_tree().paused = false
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	if has_node("/root/GameState"):
+		get_node("/root/GameState").free_play = false
 	_build_ui()
 	_refresh_stats()
 	if has_node("/root/GameState"):
@@ -245,16 +249,20 @@ func _build_fixed_tab() -> void:
 
 
 func _build_procedural_tab() -> void:
+	var scroll := ScrollContainer.new()
+	scroll.name = "Procedural Job"
+	_tabs.add_child(scroll)
+
 	var margin := MarginContainer.new()
-	margin.name = "Procedural Job"
+	margin.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	margin.add_theme_constant_override("margin_left", 40)
 	margin.add_theme_constant_override("margin_right", 40)
-	margin.add_theme_constant_override("margin_top", 28)
-	margin.add_theme_constant_override("margin_bottom", 28)
-	_tabs.add_child(margin)
+	margin.add_theme_constant_override("margin_top", 16)
+	margin.add_theme_constant_override("margin_bottom", 20)
+	scroll.add_child(margin)
 
 	var vb := VBoxContainer.new()
-	vb.add_theme_constant_override("separation", 18)
+	vb.add_theme_constant_override("separation", 12)
 	margin.add_child(vb)
 
 	var intro := Label.new()
@@ -267,7 +275,7 @@ func _build_procedural_tab() -> void:
 	var form := GridContainer.new()
 	form.columns = 2
 	form.add_theme_constant_override("h_separation", 24)
-	form.add_theme_constant_override("v_separation", 16)
+	form.add_theme_constant_override("v_separation", 10)
 	vb.add_child(form)
 
 	form.add_child(_mk_label("Site Theme:"))
@@ -322,6 +330,13 @@ func _build_procedural_tab() -> void:
 	_seed_edit.custom_minimum_size = Vector2(300, 42)
 	form.add_child(_seed_edit)
 
+	form.add_child(_mk_label("Free Play:"))
+	_free_play_chk = CheckBox.new()
+	_free_play_chk.text = "Unlock ALL max upgrades & Mop (Untimed, no cash)"
+	_free_play_chk.button_pressed = false
+	_free_play_chk.add_theme_font_size_override("font_size", 16)
+	form.add_child(_free_play_chk)
+
 	var gen_btn := Button.new()
 	gen_btn.text = "Generate & Start Job"
 	gen_btn.custom_minimum_size = Vector2(320, 56)
@@ -331,7 +346,7 @@ func _build_procedural_tab() -> void:
 	vb.add_child(gen_btn)
 
 	var hint := Label.new()
-	hint.text = "Controls: WASD Move  •  Mouse/Touch Look  •  Click/Space Spray  •  1/2/3/4 Tools (Washer / Bucket / Soap / Mop)  •  V Clean-o-Vision  •  B Swap Mode  •  Q/E Nozzle  •  R Fan  •  Esc Pause"
+	hint.text = "Controls: WASD Move  •  Mouse/Touch Look  •  Click/Space Spray  •  1/2/3/4 Tools (Washer / Bucket / Soap / Mop)  •  V Clean-o-Vision  •  B Swap Mode  •  C Vision Color  •  Q/E Nozzle  •  R Fan  •  Esc Pause"
 	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	hint.add_theme_font_size_override("font_size", 13)
 	hint.add_theme_color_override("font_color", Color(0.62, 0.74, 0.86))
@@ -465,13 +480,17 @@ func _rebuild_store_cards() -> void:
 
 
 func _build_options_tab() -> void:
+	var scroll := ScrollContainer.new()
+	scroll.name = "Options"
+	_tabs.add_child(scroll)
+
 	var margin := MarginContainer.new()
-	margin.name = "Options"
+	margin.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	margin.add_theme_constant_override("margin_left", 40)
 	margin.add_theme_constant_override("margin_right", 40)
-	margin.add_theme_constant_override("margin_top", 28)
-	margin.add_theme_constant_override("margin_bottom", 28)
-	_tabs.add_child(margin)
+	margin.add_theme_constant_override("margin_top", 24)
+	margin.add_theme_constant_override("margin_bottom", 24)
+	scroll.add_child(margin)
 
 	var gs = get_node("/root/GameState")
 	var form := GridContainer.new()
@@ -537,6 +556,16 @@ func _build_options_tab() -> void:
 	form.add_child(_touch_opt)
 	form.add_child(_mk_label(""))
 
+	form.add_child(_mk_label("Clean-o-Vision Color:"))
+	_vision_pal_opt = OptionButton.new()
+	_vision_pal_opt.custom_minimum_size = Vector2(220, 40)
+	for p in gs.VISION_PALETTES:
+		_vision_pal_opt.add_item(str(p["name"]))
+	_vision_pal_opt.selected = gs.vision_palette
+	_vision_pal_opt.item_selected.connect(func(i): gs.set_option_vision_palette(i))
+	form.add_child(_vision_pal_opt)
+	form.add_child(_mk_label(""))
+
 
 func _mk_label(txt: String) -> Label:
 	var l := Label.new()
@@ -564,7 +593,8 @@ func _on_generate_pressed() -> void:
 		times[_time_opt.selected],
 		seed_val,
 		scales[_size_opt.selected],
-		pools[_pool_opt.selected]
+		pools[_pool_opt.selected],
+		_free_play_chk.button_pressed if _free_play_chk else false
 	)
 
 
