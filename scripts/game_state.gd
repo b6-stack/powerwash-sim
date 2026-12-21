@@ -11,7 +11,7 @@ const FIXED_LEVELS := [
 		"theme": "backyard",
 		"desc": "Handcrafted enclosed yard with house, grimy glass doors, warm interior, gutters, drains & gardens.",
 		"base_pay": 250,
-		"time_limit": 300,
+		"time_limit": 1200,
 		"difficulty": "Easy",
 		"scene": "res://scenes/main.tscn",
 	},
@@ -20,8 +20,8 @@ const FIXED_LEVELS := [
 		"title": "Poolside Estate & Spa",
 		"theme": "backyard",
 		"desc": "Double-size estate yard with in-ground mosaic pool, cedar jacuzzi, loungers, gutters, drains & glass house.",
-		"base_pay": 560,
-		"time_limit": 420,
+		"base_pay": 620,
+		"time_limit": 2100,
 		"difficulty": "Hard",
 		"scene": "res://scenes/procedural_level.tscn",
 		"seed": 4421,
@@ -33,8 +33,8 @@ const FIXED_LEVELS := [
 		"title": "Office Courtyard Plaza",
 		"theme": "office_courtyard",
 		"desc": "Large glass-facade office lobby, granite fountain, bike rack, bollards, cafe seating & plaza drains.",
-		"base_pay": 480,
-		"time_limit": 360,
+		"base_pay": 680,
+		"time_limit": 2280,
 		"difficulty": "Medium",
 		"scene": "res://scenes/procedural_level.tscn",
 		"seed": 1042,
@@ -46,8 +46,8 @@ const FIXED_LEVELS := [
 		"title": "City Service Alley",
 		"theme": "city_alley",
 		"desc": "Extended enclosed brick alley with cones, barricades, rolling dumpster, AC units, pipes, barrels & pallets.",
-		"base_pay": 440,
-		"time_limit": 300,
+		"base_pay": 480,
+		"time_limit": 1560,
 		"difficulty": "Medium",
 		"scene": "res://scenes/procedural_level.tscn",
 		"seed": 2088,
@@ -59,8 +59,8 @@ const FIXED_LEVELS := [
 		"title": "Bistro Restaurant Patio",
 		"theme": "restaurant_exterior",
 		"desc": "Expanded striped-awning storefront, grimy windows, heaters, menu board, olive planters & bistro sets.",
-		"base_pay": 520,
-		"time_limit": 360,
+		"base_pay": 560,
+		"time_limit": 1800,
 		"difficulty": "Hard",
 		"scene": "res://scenes/procedural_level.tscn",
 		"seed": 3177,
@@ -271,7 +271,23 @@ func start_procedural_level(theme: String, density: float, dirt_level: float, li
 	proc_dirt_level = dirt_level
 	proc_scale = clampf(scale_mult, 1.0, 2.2)
 	proc_pool_mode = pool_mode
-	time_limit = limit_sec
+	# limit_sec == -1.0 means Auto-Realistic time calculated from theme, scale, density & dirt!
+	if limit_sec < 0.0:
+		var base_at_18 := 38.0
+		match theme:
+			"city_alley":
+				base_at_18 = 26.0
+			"restaurant_exterior":
+				base_at_18 = 30.0
+			"backyard":
+				base_at_18 = 32.0
+			_:
+				base_at_18 = 38.0
+		var scale_f := 0.40 + 0.60 * pow(proc_scale / 1.8, 2.0)
+		var est_min := base_at_18 * scale_f * (0.75 + 0.25 * density) * (0.85 + 0.15 * dirt_level)
+		time_limit = maxf(600.0, round(est_min / 2.0) * 120.0)
+	else:
+		time_limit = limit_sec
 	var theme_labels := {
 		"office_courtyard": "Office Courtyard",
 		"city_alley": "City Alley",

@@ -407,7 +407,14 @@ func set_spraying(active: bool) -> void:
 		return
 
 	_is_spraying = active
-	if not active:
+	if active:
+		# Fire immediately on frame 0 so even quick taps while standing still always register!
+		_spray_accum = 0.0
+		if _tool_idx == ToolType.WASHER:
+			_perform_spray_casts()
+		elif _tool_idx == ToolType.FOAM:
+			_perform_foam_casts()
+	else:
 		if _jet_mesh_inst:
 			_jet_mesh_inst.visible = false
 		if _foam_particles:
@@ -419,7 +426,7 @@ func set_spraying(active: bool) -> void:
 
 
 func _throw_bucket_slosh() -> void:
-	if _bucket_cooldown > 0.0 or camera == null:
+	if _bucket_cooldown > 0.0 or camera == null or get_world_3d() == null:
 		return
 	_bucket_cooldown = 0.72
 	_bucket_swing_t = 1.0
@@ -790,7 +797,7 @@ func _update_aim_and_fx(delta: float) -> void:
 
 
 func _perform_spray_casts() -> void:
-	if camera == null:
+	if camera == null or get_world_3d() == null:
 		return
 	var space := get_world_3d().direct_space_state
 	var n: Dictionary = NOZZLES[_nozzle_idx]
@@ -835,14 +842,14 @@ func _perform_spray_casts() -> void:
 
 
 func _perform_foam_casts() -> void:
-	if camera == null:
+	if camera == null or get_world_3d() == null:
 		return
 	var space := get_world_3d().direct_space_state
 	var origin := camera.global_position
 	var cam_basis := camera.global_transform.basis
-	for offset in [-0.025, 0.0, 0.025]:
+	for offset in [-0.032, 0.0, 0.032]:
 		var dir := (cam_basis * Vector3(offset, 0.0, -1.0)).normalized()
-		var query := PhysicsRayQueryParameters3D.create(origin, origin + dir * 6.8)
+		var query := PhysicsRayQueryParameters3D.create(origin, origin + dir * 7.2)
 		query.collision_mask = 1
 		query.exclude = [get_rid()]
 		var hit := space.intersect_ray(query)
@@ -852,4 +859,5 @@ func _perform_foam_casts() -> void:
 		if col is Node:
 			var parent := (col as Node).get_parent()
 			if parent is CleanableSurface:
-				(parent as CleanableSurface).apply_soap_foam_world(hit["position"], hit["normal"], 0.24)
+				# Generous uniform 0.38m world-space foam coat on both walls and ground!
+				(parent as CleanableSurface).apply_soap_foam_world(hit["position"], hit["normal"], 0.38)

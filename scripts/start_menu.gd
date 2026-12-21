@@ -291,9 +291,9 @@ func _build_procedural_tab() -> void:
 	form.add_child(_mk_label("Time Limit:"))
 	_time_opt = OptionButton.new()
 	_time_opt.custom_minimum_size = Vector2(300, 42)
-	for tm in ["Relaxed (Untimed)", "3:00 (Speed Bonus)", "5:00 (Standard)", "7:00 (Extended)"]:
+	for tm in ["Auto (Realistic)", "Relaxed (Untimed)", "15:00 (Speed)", "25:00 (Standard)", "35:00 (Huge Site)"]:
 		_time_opt.add_item(tm)
-	_time_opt.selected = 2
+	_time_opt.selected = 0
 	form.add_child(_time_opt)
 
 	form.add_child(_mk_label("Seed (optional):"))
@@ -406,7 +406,7 @@ func _on_generate_pressed() -> void:
 	var pools := ["auto", "inground", "aboveground", "jacuzzi", "both", "none"]
 	var densities := [0.6, 1.0, 1.45]
 	var dirts := [0.6, 1.0, 1.45]
-	var times := [0.0, 180.0, 300.0, 420.0]
+	var times := [-1.0, 0.0, 900.0, 1500.0, 2100.0]
 
 	var seed_txt := _seed_edit.text.strip_edges()
 	var seed_val := seed_txt.to_int() if seed_txt.is_valid_int() else 0

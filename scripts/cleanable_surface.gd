@@ -105,16 +105,18 @@ func _setup_mesh() -> void:
 		_mdt = MeshDataTool.new()
 		_mdt.create_from_surface(arr_mesh, 0)
 		_tri_count = _mdt.get_face_count()
-		# Estimate meters per UV axis so floors and walls clean at consistent real-world widths
+		# Ensure giant walls/floors have enough mask texels so small sprays register reliably while stationary
 		var aabb := arr_mesh.get_aabb()
 		var max_dim := maxf(aabb.size.x, maxf(aabb.size.y, aabb.size.z))
+		if max_dim >= 12.0:
+			mask_resolution = maxi(mask_resolution, 384)
+		elif max_dim >= 5.0:
+			mask_resolution = maxi(mask_resolution, 192)
 		if mesh_shape == 0 and box_size == Vector3.ZERO:
-			# PlaneMesh covers 100% of UV [0..1]
 			_world_span = maxf(1.0, max_dim)
 		elif is_glass:
 			_world_span = maxf(0.8, max_dim)
 		else:
-			# 3x2 box atlas covers ~2.5-3 faces across U
 			_world_span = maxf(1.0, max_dim * 2.4)
 
 
@@ -178,9 +180,19 @@ func get_clean_ratio() -> float:
 
 
 func apply_spray_world(world_pos: Vector3, world_normal: Vector3, world_radius: float, strength: float) -> void:
-	## World-space brush radius (meters) converted to UV so giant floors don't get bulldozer-sized brushes.
-	var radius_uv := clampf(world_radius / maxf(0.6, _world_span), 0.008, 0.048)
-	apply_spray(world_pos, world_normal, radius_uv, strength)
+	## Exact per-face Jacobian world-space brush: a 0.2m spray is truly 0.2m x 0.2m circular
+	## on a 27m floor, a 24m x 2.7m wall, a tall pillar, or a chair leg — zero stretching!
+	if is_completed or _mdt == null:
+		return
+	var local_pos := to_local(world_pos)
+	var local_norm := (global_transform.basis.inverse() * world_normal).normalized()
+	var m := _world_point_to_uv_and_metrics(local_pos, local_norm)
+	var uv: Vector2 = m["uv"]
+	if uv.x < 0.0:
+		return
+	var ru := clampf(world_radius / maxf(0.05, float(m["m_per_u"])), 0.0005, 0.14)
+	var rv := clampf(world_radius / maxf(0.05, float(m["m_per_v"])), 0.0005, 0.14)
+	_paint_ellipse(uv, ru, rv, strength)
 
 
 func apply_spray(world_pos: Vector3, world_normal: Vector3, radius_uv: float, strength: float) -> void:
@@ -189,11 +201,12 @@ func apply_spray(world_pos: Vector3, world_normal: Vector3, radius_uv: float, st
 
 	var local_pos := to_local(world_pos)
 	var local_norm := (global_transform.basis.inverse() * world_normal).normalized()
-	var uv := _world_point_to_uv(local_pos, local_norm)
+	var m := _world_point_to_uv_and_metrics(local_pos, local_norm)
+	var uv: Vector2 = m["uv"]
 	if uv.x < 0.0:
 		return
 
-	_paint_circle(uv, radius_uv, strength)
+	_paint_ellipse(uv, radius_uv, radius_uv, strength)
 
 
 func apply_bucket_slosh(world_pos: Vector3, world_normal: Vector3, radius_uv: float) -> void:
@@ -204,7 +217,7 @@ func apply_bucket_slosh(world_pos: Vector3, world_normal: Vector3, radius_uv: fl
 
 	var local_pos := to_local(world_pos)
 	var local_norm := (global_transform.basis.inverse() * world_normal).normalized()
-	var res := _world_point_to_uv_and_down(local_pos, local_norm)
+	var res := _world_point_to_uv_and_metrics(local_pos, local_norm)
 	var uv: Vector2 = res["uv"]
 	if uv.x < 0.0:
 		return
@@ -213,9 +226,18 @@ func apply_bucket_slosh(world_pos: Vector3, world_normal: Vector3, radius_uv: fl
 
 
 func apply_soap_foam_world(world_pos: Vector3, world_normal: Vector3, world_radius: float) -> void:
-	## World-space soap foam radius (meters) so giant floors/walls don't get coated all at once.
-	var radius_uv := clampf(world_radius / maxf(0.6, _world_span), 0.008, 0.042)
-	apply_soap_foam(world_pos, world_normal, radius_uv)
+	## Exact per-face world-space soap foam coat (consistent width on walls and ground!).
+	if is_completed or _mdt == null:
+		return
+	var local_pos := to_local(world_pos)
+	var local_norm := (global_transform.basis.inverse() * world_normal).normalized()
+	var m := _world_point_to_uv_and_metrics(local_pos, local_norm)
+	var uv: Vector2 = m["uv"]
+	if uv.x < 0.0:
+		return
+	var ru := clampf(world_radius / maxf(0.05, float(m["m_per_u"])), 0.001, 0.16)
+	var rv := clampf(world_radius / maxf(0.05, float(m["m_per_v"])), 0.001, 0.16)
+	_paint_foam_ellipse(uv, ru, rv)
 
 
 func apply_soap_foam(world_pos: Vector3, world_normal: Vector3, radius_uv: float) -> void:
@@ -224,23 +246,33 @@ func apply_soap_foam(world_pos: Vector3, world_normal: Vector3, radius_uv: float
 		return
 	var local_pos := to_local(world_pos)
 	var local_norm := (global_transform.basis.inverse() * world_normal).normalized()
-	var uv := _world_point_to_uv(local_pos, local_norm)
+	var m := _world_point_to_uv_and_metrics(local_pos, local_norm)
+	var uv: Vector2 = m["uv"]
 	if uv.x < 0.0:
 		return
-	_paint_foam(uv, radius_uv)
+	_paint_foam_ellipse(uv, radius_uv, radius_uv)
 
 
-func _world_point_to_uv_and_down(local_pos: Vector3, local_norm: Vector3) -> Dictionary:
+func _world_point_to_uv_and_metrics(local_pos: Vector3, local_norm: Vector3) -> Dictionary:
 	var best_dist := INF
 	var best_uv := Vector2(-1.0, -1.0)
 	var best_down := Vector2(0.0, 1.0)
+	var best_mpu := _world_span
+	var best_mpv := _world_span
 
-	var local_gravity := (global_transform.basis.inverse() * Vector3.DOWN).normalized()
+	# Fallback closest triangle (regardless of normal) so bevel seams & grazing hits NEVER miss!
+	var fb_dist := INF
+	var fb_uv := Vector2(-1.0, -1.0)
+	var fb_down := Vector2(0.0, 1.0)
+	var fb_mpu := _world_span
+	var fb_mpv := _world_span
+
+	var g_basis := global_transform.basis
+	var local_gravity := (g_basis.inverse() * Vector3.DOWN).normalized()
 
 	for f in range(_tri_count):
 		var fn := _mdt.get_face_normal(f)
-		if fn.dot(local_norm) < 0.25:
-			continue
+		var norm_match := fn.dot(local_norm) >= 0.20
 
 		var i0 := _mdt.get_face_vertex(f, 0)
 		var i1 := _mdt.get_face_vertex(f, 1)
@@ -250,24 +282,36 @@ func _world_point_to_uv_and_down(local_pos: Vector3, local_norm: Vector3) -> Dic
 		var v2 := _mdt.get_vertex(i2)
 
 		var b := _barycentric(local_pos, v0, v1, v2)
-		if b.x >= -0.05 and b.y >= -0.05 and b.z >= -0.05:
+		if b.x >= -0.08 and b.y >= -0.08 and b.z >= -0.08:
 			var proj := v0 * b.x + v1 * b.y + v2 * b.z
 			var d := local_pos.distance_squared_to(proj)
-			if d < best_dist:
-				best_dist = d
+			var is_better_primary := norm_match and d < best_dist
+			var is_better_fb := d < fb_dist
+			if is_better_primary or is_better_fb:
 				var uv0 := _mdt.get_vertex_uv(i0)
 				var uv1 := _mdt.get_vertex_uv(i1)
 				var uv2 := _mdt.get_vertex_uv(i2)
-				best_uv = uv0 * b.x + uv1 * b.y + uv2 * b.z
+				var uv_hit := uv0 * b.x + uv1 * b.y + uv2 * b.z
+				var e1 := v1 - v0
+				var e2 := v2 - v0
+				var we1 := g_basis * e1
+				var we2 := g_basis * e2
+				var duv1 := uv1 - uv0
+				var duv2 := uv2 - uv0
 
-				# Project local gravity onto the triangle plane to find downward UV direction
+				var mpu := _world_span
+				var mpv := _world_span
+				var det_uv := duv1.x * duv2.y - duv2.x * duv1.y
+				if absf(det_uv) > 1e-8:
+					var dp_du := (we1 * duv2.y - we2 * duv1.y) / det_uv
+					var dp_dv := (we2 * duv1.x - we1 * duv2.x) / det_uv
+					mpu = maxf(0.05, dp_du.length())
+					mpv = maxf(0.05, dp_dv.length())
+
+				var down_dir := Vector2(0.0, 1.0)
 				var g_tan := local_gravity - fn * local_gravity.dot(fn)
 				if g_tan.length_squared() > 0.01:
 					g_tan = g_tan.normalized()
-					var e1 := v1 - v0
-					var e2 := v2 - v0
-					var duv1 := uv1 - uv0
-					var duv2 := uv2 - uv0
 					var d00 := e1.dot(e1)
 					var d01 := e1.dot(e2)
 					var d11 := e2.dot(e2)
@@ -277,9 +321,24 @@ func _world_point_to_uv_and_down(local_pos: Vector3, local_norm: Vector3) -> Dic
 						var t := (d00 * g_tan.dot(e2) - d01 * g_tan.dot(e1)) / denom
 						var g_uv := duv1 * s + duv2 * t
 						if g_uv.length_squared() > 1e-6:
-							best_down = g_uv.normalized()
+							down_dir = g_uv.normalized()
 
-	return {"uv": best_uv, "down_uv": best_down}
+				if is_better_primary:
+					best_dist = d
+					best_uv = uv_hit
+					best_down = down_dir
+					best_mpu = mpu
+					best_mpv = mpv
+				if is_better_fb:
+					fb_dist = d
+					fb_uv = uv_hit
+					fb_down = down_dir
+					fb_mpu = mpu
+					fb_mpv = mpv
+
+	if best_uv.x >= 0.0:
+		return {"uv": best_uv, "down_uv": best_down, "m_per_u": best_mpu, "m_per_v": best_mpv}
+	return {"uv": fb_uv, "down_uv": fb_down, "m_per_u": fb_mpu, "m_per_v": fb_mpv}
 
 
 func _world_point_to_uv(local_pos: Vector3, local_norm: Vector3) -> Vector2:
@@ -331,27 +390,29 @@ static func _barycentric(p: Vector3, a: Vector3, b: Vector3, c: Vector3) -> Vect
 	return Vector3(u, v, w)
 
 
-func _paint_circle(uv: Vector2, radius_uv: float, strength: float) -> void:
-	var cx := int(uv.x * float(mask_resolution))
-	var cy := int(uv.y * float(mask_resolution))
-	var r_px := maxi(1, int(ceilf(radius_uv * float(mask_resolution))))
-	var r_sq := float(r_px * r_px)
+func _paint_ellipse(uv: Vector2, rx_uv: float, ry_uv: float, strength: float) -> void:
+	var cx := int(floorf(uv.x * float(mask_resolution)))
+	var cy := int(floorf(uv.y * float(mask_resolution)))
+	var rx_px := maxf(0.85, rx_uv * float(mask_resolution))
+	var ry_px := maxf(0.85, ry_uv * float(mask_resolution))
+	var ix := int(ceilf(rx_px))
+	var iy := int(ceilf(ry_px))
 
-	var min_x := maxi(0, cx - r_px)
-	var max_x := mini(mask_resolution - 1, cx + r_px)
-	var min_y := maxi(0, cy - r_px)
-	var max_y := mini(mask_resolution - 1, cy + r_px)
+	var min_x := maxi(0, cx - ix)
+	var max_x := mini(mask_resolution - 1, cx + ix)
+	var min_y := maxi(0, cy - iy)
+	var max_y := mini(mask_resolution - 1, cy + iy)
 
 	var changed := false
 	for y in range(min_y, max_y + 1):
-		var dy := float(y - cy)
+		var dy := float(y - cy) / ry_px
 		for x in range(min_x, max_x + 1):
-			var dx := float(x - cx)
-			var dist_sq := dx * dx + dy * dy
-			if dist_sq > r_sq:
+			var dx := float(x - cx) / rx_px
+			var d_sq := dx * dx + dy * dy
+			if d_sq > 1.0:
 				continue
 
-			var falloff := 1.0 - sqrt(dist_sq) / float(r_px)
+			var falloff := maxf(0.28, 1.0 - sqrt(d_sq))
 			var px := _mask_image.get_pixel(x, y)
 			var cur := px.r
 			var sludge := px.g
@@ -366,7 +427,6 @@ func _paint_circle(uv: Vector2, radius_uv: float, strength: float) -> void:
 			var new_foam := maxf(0.0, foam - falloff * 0.65)
 
 			if sludge > 0.02:
-				# Pressure washer strips thickened sloshed sludge rapidly while still visibly cleaning
 				new_sludge = maxf(0.0, sludge - falloff * eff_strength * 1.85)
 				new_clean = clampf(cur + falloff * eff_strength * 0.68, 0.0, 1.0)
 			else:
@@ -444,30 +504,32 @@ func _paint_slosh(uv: Vector2, down_uv: Vector2, radius_uv: float) -> void:
 		_dirty_tex = true
 
 
-func _paint_foam(uv: Vector2, radius_uv: float) -> void:
-	var cx := int(uv.x * float(mask_resolution))
-	var cy := int(uv.y * float(mask_resolution))
-	var r_px := maxi(2, int(ceilf(radius_uv * float(mask_resolution))))
-	var r_sq := float(r_px * r_px)
+func _paint_foam_ellipse(uv: Vector2, rx_uv: float, ry_uv: float) -> void:
+	var cx := int(floorf(uv.x * float(mask_resolution)))
+	var cy := int(floorf(uv.y * float(mask_resolution)))
+	var rx_px := maxf(1.0, rx_uv * float(mask_resolution))
+	var ry_px := maxf(1.0, ry_uv * float(mask_resolution))
+	var ix := int(ceilf(rx_px))
+	var iy := int(ceilf(ry_px))
 
-	var min_x := maxi(0, cx - r_px)
-	var max_x := mini(mask_resolution - 1, cx + r_px)
-	var min_y := maxi(0, cy - r_px)
-	var max_y := mini(mask_resolution - 1, cy + r_px)
+	var min_x := maxi(0, cx - ix)
+	var max_x := mini(mask_resolution - 1, cx + ix)
+	var min_y := maxi(0, cy - iy)
+	var max_y := mini(mask_resolution - 1, cy + iy)
 
 	var changed := false
 	for y in range(min_y, max_y + 1):
-		var dy := float(y - cy)
+		var dy := float(y - cy) / ry_px
 		for x in range(min_x, max_x + 1):
-			var dx := float(x - cx)
-			var dist_sq := dx * dx + dy * dy
-			if dist_sq > r_sq:
+			var dx := float(x - cx) / rx_px
+			var d_sq := dx * dx + dy * dy
+			if d_sq > 1.0:
 				continue
-			var falloff := 1.0 - sqrt(dist_sq) / float(r_px)
+			var falloff := maxf(0.35, 1.0 - sqrt(d_sq))
 			var px := _mask_image.get_pixel(x, y)
 			if px.r >= 0.98:
 				continue
-			var new_foam := clampf(px.b + falloff * 0.85, 0.0, 1.0)
+			var new_foam := clampf(px.b + falloff * 0.92, 0.0, 1.0)
 			if new_foam > px.b:
 				_mask_image.set_pixel(x, y, Color(px.r, px.g, new_foam, 1.0))
 				changed = true
