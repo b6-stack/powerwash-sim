@@ -442,6 +442,7 @@ func _throw_bucket_slosh() -> void:
 	for off in offsets:
 		var dir := (cam_basis * Vector3(off.x, off.y, -1.0)).normalized()
 		var query := PhysicsRayQueryParameters3D.create(origin, origin + dir * 6.2)
+		query.collision_mask = 1
 		query.exclude = [get_rid()]
 		var hit := space.intersect_ray(query)
 		if hit.is_empty():
@@ -701,6 +702,7 @@ func _update_aim_and_fx(delta: float) -> void:
 	var origin := camera.global_position
 	var cam_fwd := -camera.global_transform.basis.z
 	var query := PhysicsRayQueryParameters3D.create(origin, origin + cam_fwd * max_range)
+	query.collision_mask = 1
 	query.exclude = [get_rid()]
 	var hit := space.intersect_ray(query)
 
@@ -808,6 +810,7 @@ func _perform_spray_casts() -> void:
 		var local_dir := Vector3(0.0, sin(offset), -cos(offset)) if _fan_vertical else Vector3(sin(offset), 0.0, -cos(offset))
 		var dir := (cam_basis * local_dir).normalized()
 		var query := PhysicsRayQueryParameters3D.create(origin, origin + dir * max_range)
+		query.collision_mask = 1
 		query.exclude = [get_rid()]
 		var hit := space.intersect_ray(query)
 		if hit.is_empty():
@@ -829,6 +832,7 @@ func _perform_foam_casts() -> void:
 	for offset in [-0.04, 0.0, 0.04]:
 		var dir := (cam_basis * Vector3(offset, 0.0, -1.0)).normalized()
 		var query := PhysicsRayQueryParameters3D.create(origin, origin + dir * 7.2)
+		query.collision_mask = 1
 		query.exclude = [get_rid()]
 		var hit := space.intersect_ray(query)
 		if hit.is_empty():

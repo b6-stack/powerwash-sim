@@ -57,7 +57,8 @@ func generate(theme: String, seed_val: int, density: float, dirt_level: float, p
 	_dirt_mult = clampf(dirt_level, 0.5, 1.6)
 	_scale = clampf(size_mult, 1.0, 2.2)
 	_pool_mode = pool_mode
-	_init_thickness = clampf((_dirt_mult - 0.7) * 0.55, 0.0, 0.65)
+	# Only seed initial sludge on explicit "Thick Sludge" mode (>1.2); normal/dusty levels clean crisply!
+	_init_thickness = clampf((_dirt_mult - 1.15) * 0.9, 0.0, 0.45) if _dirt_mult > 1.15 else 0.0
 	_part_idx = 0
 	_occupied.clear()
 
@@ -324,6 +325,9 @@ func _add_boundary_and_horizon(hw: float, z_min: float, z_max: float, theme: Str
 	]
 	for wd in walls_def:
 		var sb := StaticBody3D.new()
+		# Layer 2 blocks the Player (mask=3) while spray raycasts (mask=1) pass straight through to cleanable walls!
+		sb.collision_layer = 2
+		sb.collision_mask = 0
 		sb.position = wd[0]
 		var cs := CollisionShape3D.new()
 		var bs := BoxShape3D.new()

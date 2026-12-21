@@ -534,19 +534,23 @@ shadow_enabled = false
 [node name="CollisionShape3D" type="CollisionShape3D" parent="GroundFloor"]
 shape = SubResource("WorldBoundaryShape3D_1")
 
-[node name="BoundN" type="CollisionShape3D" parent="GroundFloor"]
+[node name="BoundaryWalls" type="StaticBody3D" parent="."]
+collision_layer = 2
+collision_mask = 0
+
+[node name="BoundN" type="CollisionShape3D" parent="BoundaryWalls"]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 5, -2.55)
 shape = SubResource("BoxShape3D_bound_x")
 
-[node name="BoundS" type="CollisionShape3D" parent="GroundFloor"]
+[node name="BoundS" type="CollisionShape3D" parent="BoundaryWalls"]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 5, 7.55)
 shape = SubResource("BoxShape3D_bound_x")
 
-[node name="BoundW" type="CollisionShape3D" parent="GroundFloor"]
+[node name="BoundW" type="CollisionShape3D" parent="BoundaryWalls"]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -6.55, 5, 2.5)
 shape = SubResource("BoxShape3D_bound_z")
 
-[node name="BoundE" type="CollisionShape3D" parent="GroundFloor"]
+[node name="BoundE" type="CollisionShape3D" parent="BoundaryWalls"]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 6.55, 5, 2.5)
 shape = SubResource("BoxShape3D_bound_z")
 
@@ -4303,6 +4307,7 @@ material_override = SubResource("Mat_int_56")
 
 [node name="Player" type="CharacterBody3D" parent="."]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.95, 5)
+collision_mask = 3
 script = ExtResource("2_player")
 
 [node name="CollisionShape3D" type="CollisionShape3D" parent="Player"]

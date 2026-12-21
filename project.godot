@@ -34,11 +34,6 @@ window/handheld/orientation=4
 
 enabled=PackedStringArray("res://addons/godot_ai/plugin.cfg")
 
-[input_devices]
-
-pointing/emulate_mouse_from_touch=true
-pointing/emulate_touch_from_mouse=false
-
 [rendering]
 
 renderer/rendering_method="mobile"

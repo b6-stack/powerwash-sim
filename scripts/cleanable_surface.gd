@@ -342,9 +342,9 @@ func _paint_circle(uv: Vector2, radius_uv: float, strength: float) -> void:
 			var new_foam := maxf(0.0, foam - falloff * 0.65)
 
 			if sludge > 0.02:
-				# Pressure washer strips thickened sloshed sludge first
-				new_sludge = maxf(0.0, sludge - falloff * eff_strength * 1.15)
-				new_clean = clampf(cur + falloff * eff_strength * 0.25, 0.0, 1.0)
+				# Pressure washer strips thickened sloshed sludge rapidly while still visibly cleaning
+				new_sludge = maxf(0.0, sludge - falloff * eff_strength * 1.85)
+				new_clean = clampf(cur + falloff * eff_strength * 0.68, 0.0, 1.0)
 			else:
 				new_clean = clampf(cur + falloff * eff_strength, 0.0, 1.0)
 
