@@ -324,8 +324,8 @@ func _setup_extra_tools() -> void:
 		_foam_particles.mesh = f_mesh
 		_foam_particles.material_override = f_mat
 		_foam_particles.direction = Vector3(0, 0, -1)
-		_foam_particles.spread = 11.0
-		_foam_particles.initial_velocity_min = 9.0
+		_foam_particles.spread = 6.5
+		_foam_particles.initial_velocity_min = 9.5
 		_foam_particles.initial_velocity_max = 13.0
 		_foam_particles.gravity = Vector3(0, -4.5, 0)
 		_foam_particles.scale_amount_min = 0.6
@@ -749,7 +749,7 @@ func _update_aim_and_fx(delta: float) -> void:
 	if has_hit and (clean_surf != null or _is_spraying):
 		var hn: Vector3 = hit["normal"]
 		var hit_dist := origin.distance_to(aim_point)
-		var fan_span := maxf(0.10, tan(spread_rad) * hit_dist * 2.15) if _tool_idx == ToolType.WASHER else (0.72 if _tool_idx == ToolType.BUCKET else 0.45)
+		var fan_span := maxf(0.10, tan(spread_rad) * hit_dist * 2.15) if _tool_idx == ToolType.WASHER else (0.64 if _tool_idx == ToolType.BUCKET else 0.32)
 		var fan_thick := maxf(0.075, fan_span * 0.24) if _tool_idx == ToolType.WASHER else fan_span * 0.85
 		var right_axis := camera.global_transform.basis.y if (_fan_vertical and _tool_idx == ToolType.WASHER) else camera.global_transform.basis.x
 		var up_axis := hn.cross(right_axis)
@@ -840,9 +840,9 @@ func _perform_foam_casts() -> void:
 	var space := get_world_3d().direct_space_state
 	var origin := camera.global_position
 	var cam_basis := camera.global_transform.basis
-	for offset in [-0.04, 0.0, 0.04]:
+	for offset in [-0.025, 0.0, 0.025]:
 		var dir := (cam_basis * Vector3(offset, 0.0, -1.0)).normalized()
-		var query := PhysicsRayQueryParameters3D.create(origin, origin + dir * 7.2)
+		var query := PhysicsRayQueryParameters3D.create(origin, origin + dir * 6.8)
 		query.collision_mask = 1
 		query.exclude = [get_rid()]
 		var hit := space.intersect_ray(query)
@@ -852,4 +852,4 @@ func _perform_foam_casts() -> void:
 		if col is Node:
 			var parent := (col as Node).get_parent()
 			if parent is CleanableSurface:
-				(parent as CleanableSurface).apply_soap_foam(hit["position"], hit["normal"], 0.055)
+				(parent as CleanableSurface).apply_soap_foam_world(hit["position"], hit["normal"], 0.24)

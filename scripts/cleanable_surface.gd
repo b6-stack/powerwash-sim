@@ -212,6 +212,12 @@ func apply_bucket_slosh(world_pos: Vector3, world_normal: Vector3, radius_uv: fl
 	_paint_slosh(uv, down_uv, radius_uv)
 
 
+func apply_soap_foam_world(world_pos: Vector3, world_normal: Vector3, world_radius: float) -> void:
+	## World-space soap foam radius (meters) so giant floors/walls don't get coated all at once.
+	var radius_uv := clampf(world_radius / maxf(0.6, _world_span), 0.008, 0.042)
+	apply_soap_foam(world_pos, world_normal, radius_uv)
+
+
 func apply_soap_foam(world_pos: Vector3, world_normal: Vector3, radius_uv: float) -> void:
 	## Coats dirt/sludge with soapy foam so the pressure washer blasts it off ~2x faster.
 	if is_completed or _mdt == null:
