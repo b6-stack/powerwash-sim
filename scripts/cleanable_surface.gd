@@ -257,18 +257,26 @@ func get_world_bounds_info() -> Dictionary:
 	return {"center": center, "radius": h_rad, "size": s}
 
 
+func is_slat_or_detailed() -> bool:
+	return mesh_shape == 4 or mesh_shape == 5 or _tri_count >= 48
+
+
 func get_dirty_world_point(prefer_pos: Vector3) -> Vector3:
 	## Returns a real remaining dirty world-space point on this surface so the Auto-Clean Bot
-	## actively hunts down uncleaned patches instead of blindly spraying already-clean areas!
+	## actively hunts down uncleaned patches — including in-between slats & inner edges!
 	if is_completed or _mdt == null or _mask_image == null or _tri_count <= 0:
 		return global_position
 	var res := mask_resolution
-	var step := maxi(1, res / 14)
+	var g_basis := global_transform.basis
 	var best_pt := Vector3.ZERO
-	var best_d := INF
+	var best_score := INF
 	var found := false
-	# Sample triangle centroids against the actual mask image (fast & exact!)
-	var tri_step := maxi(1, _tri_count / 24)
+	var any_pt := Vector3.ZERO
+	var any_dist := INF
+	var any_found := false
+
+	# Scan ALL triangles on small/slat meshes so hidden inner slats are never skipped!
+	var tri_step := 1 if (_tri_count <= 140 or mesh_shape == 4) else maxi(1, _tri_count / 64)
 	for f in range(0, _tri_count, tri_step):
 		var i0 := _mdt.get_face_vertex(f, 0)
 		var i1 := _mdt.get_face_vertex(f, 1)
@@ -279,21 +287,32 @@ func get_dirty_world_point(prefer_pos: Vector3) -> Vector3:
 		var v0 := _mdt.get_vertex(i0)
 		var v1 := _mdt.get_vertex(i1)
 		var v2 := _mdt.get_vertex(i2)
-		# Check 4 barycentric spots per sampled triangle
+		var world_n := (g_basis * _mdt.get_face_normal(f)).normalized()
 		for bc in [Vector3(0.333, 0.333, 0.334), Vector3(0.7, 0.15, 0.15), Vector3(0.15, 0.7, 0.15), Vector3(0.15, 0.15, 0.7)]:
 			var uv_p: Vector2 = uv0 * bc.x + uv1 * bc.y + uv2 * bc.z
 			var px := clampi(int(uv_p.x * float(res)), 0, res - 1)
 			var py := clampi(int(uv_p.y * float(res)), 0, res - 1)
 			if _mask_image.get_pixel(px, py).r < 0.85:
 				var wp := to_global(v0 * bc.x + v1 * bc.y + v2 * bc.z)
-				var d := wp.distance_squared_to(prefer_pos)
-				if d < best_d:
-					best_d = d
-					best_pt = wp
-					found = true
+				var to_cam := prefer_pos - wp
+				var d := to_cam.length()
+				if d < any_dist:
+					any_dist = d
+					any_pt = wp
+					any_found = true
+				# Strongly prefer dirty faces actually facing the Bot so rays hit instead of passing through gaps!
+				var facing := world_n.dot(to_cam.normalized()) if d > 0.05 else 1.0
+				if facing > 0.08:
+					var score := d * (1.25 - facing * 0.45)
+					if score < best_score:
+						best_score = score
+						best_pt = wp
+						found = true
 	if found:
 		return best_pt
-	# Fine grid fallback across the mask image for the last 1% specks!
+
+	# Fine-grid mask scan for the final 1-5% tucked inside slats/chamfers!
+	var step := maxi(1, res / 24)
 	for gy in range(0, res, step):
 		for gx in range(0, res, step):
 			if _mask_image.get_pixel(gx, gy).r < 0.85:
@@ -313,7 +332,7 @@ func get_dirty_world_point(prefer_pos: Vector3) -> Vector3:
 						uv_best_d = dd
 						uv_best_wp = to_global((_mdt.get_vertex(i0) + _mdt.get_vertex(i1) + _mdt.get_vertex(i2)) / 3.0)
 				return uv_best_wp
-	return global_position
+	return any_pt if any_found else global_position
 
 
 func apply_spray_world(world_pos: Vector3, world_normal: Vector3, world_radius: float, strength: float) -> void:

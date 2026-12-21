@@ -1068,17 +1068,27 @@ func _step_bot(delta: float) -> void:
 		_bot_stall_t = 0.0
 	else:
 		_bot_stall_t += delta
-		if _bot_stall_t >= 11.0:
-			_bot_skip[_bot_target.get_instance_id()] = 14.0
+		# Flip fan orientation mid-stall so narrow H/V sheets slice directly into slat gaps!
+		if _bot_stall_t > 3.5 and int(_bot_stall_t) % 3 == 0 and fmod(_bot_stall_t, 1.0) < delta * 1.5:
+			toggle_fan_orientation()
+		if _bot_stall_t >= 16.0:
+			_bot_skip[_bot_target.get_instance_id()] = 12.0
 			_bot_target = null
 			_bot_stall_t = 0.0
 			set_spraying(false)
 			return
 
-	# Deliberate tool & nozzle switching: wide fan for bulk grime -> medium -> narrow for finishing specks
+	# Smart nozzle escalation: Wide -> Medium -> Narrow -> 0° Pinpoint for slats & final specks!
 	if _tool_idx != ToolType.WASHER:
 		select_tool(ToolType.WASHER)
-	var desired_nozzle := 3 if cur_ratio < 0.70 else (2 if cur_ratio < 0.88 else 1)
+	var is_detailed := _bot_target.is_slat_or_detailed()
+	var desired_nozzle := 3
+	if _bot_stall_t >= 3.2 or cur_ratio >= 0.89:
+		desired_nozzle = 0 # 0° Pinpoint snipes inside slats & crevices!
+	elif cur_ratio >= 0.74 or (is_detailed and cur_ratio >= 0.55):
+		desired_nozzle = 1 # 15° Narrow slices between slats cleanly
+	elif cur_ratio >= 0.50:
+		desired_nozzle = 2 # 25° Medium
 	if _nozzle_idx != desired_nozzle:
 		_nozzle_idx = desired_nozzle
 		_apply_nozzle_visuals()
@@ -1093,10 +1103,13 @@ func _step_bot(delta: float) -> void:
 	var aim_blend := 1.0 - exp(-2.4 * speed_mult * delta)
 	_bot_aim_pos = _bot_aim_pos.lerp(_bot_target_pos, aim_blend)
 
-	# Calm camera-relative sweeping motion across the surface
+	# Calm camera-relative sweeping motion (tightens to precision lock for slats & final specks!)
 	var cam_right := camera.global_transform.basis.x if camera else global_transform.basis.x
 	var cam_up := camera.global_transform.basis.y if camera else Vector3.UP
-	var sweep_off := cam_right * (sin(_bot_sweep_t * 1.15) * 0.28) + cam_up * (cos(_bot_sweep_t * 0.72) * 0.12)
+	var precision := (desired_nozzle <= 1) or _bot_stall_t >= 2.5
+	var sx := 0.06 if precision else 0.28
+	var sy := 0.04 if precision else 0.12
+	var sweep_off := cam_right * (sin(_bot_sweep_t * (1.8 if precision else 1.15)) * sx) + cam_up * (cos(_bot_sweep_t * 0.85) * sy)
 	var aim_pt := _bot_aim_pos + sweep_off
 	var to_tgt := aim_pt - eye
 	var dist := to_tgt.length()
@@ -1112,11 +1125,11 @@ func _step_bot(delta: float) -> void:
 	if camera:
 		camera.rotation.x = _pitch
 
-	# Generous comfortable standoff distance so we see the whole object (never face-hugging!)
+	# Generous comfortable standoff distance (steps slightly closer when precision-sniping slats!)
 	var move_vec := Vector3.ZERO
 	var flat_center := Vector3(obj_center.x - global_position.x, 0.0, obj_center.z - global_position.z)
 	var center_dist := flat_center.length()
-	var safe_min_dist := clampf(obj_rad + 2.1, 2.75, 4.2) if not is_huge_surface else 2.8
+	var safe_min_dist := clampf(obj_rad + (1.55 if precision else 2.1), 2.15 if precision else 2.75, 4.2) if not is_huge_surface else 2.8
 
 	if _bot_strafe_t > 0.0:
 		_bot_strafe_t -= delta
@@ -1124,7 +1137,7 @@ func _step_bot(delta: float) -> void:
 		var sdir := Vector3(-fdir.z, 0.0, fdir.x) * _bot_strafe_dir
 		move_vec = (sdir * 0.85 - fdir * 0.35).normalized()
 	elif not is_huge_surface:
-		var orbit_r := clampf(obj_rad + 3.0, 3.6, 5.4)
+		var orbit_r := clampf(obj_rad + (2.05 if precision else 3.0), 2.55 if precision else 3.6, 5.4)
 		# Slow, graceful orbit around the object
 		_bot_orbit_angle += delta * 0.24 * speed_mult * _bot_strafe_dir
 		var goal := Vector3(obj_center.x + cos(_bot_orbit_angle) * orbit_r, global_position.y, obj_center.z + sin(_bot_orbit_angle) * orbit_r)
