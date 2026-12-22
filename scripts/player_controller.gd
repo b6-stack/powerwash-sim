@@ -1368,18 +1368,21 @@ func _step_bot(delta: float) -> void:
 			_bot_blocked_t = 0.0
 			set_spraying(false)
 			# If an ENTIRE object cluster just finished (not just leg 1 -> leg 2!), take an admiring glance!
+			# For tiled FLOOR slabs, ONLY admire once the LAST floor slab finishes (zero pauses between ground tiles!).
 			if prev_target != null and is_instance_valid(prev_target) and prev_target.is_completed:
 				var prof_adm := _get_bot_profile()
 				var done_cid := _get_object_cluster_id(prev_target)
-				if prof_adm.admire_object_sec >= 0.05 and not _has_remaining_cluster_parts(done_cid):
+				var is_done_floor := (prev_target.bot_role == CleanableSurface.BotRole.FLOOR)
+				var allow_admire := (not _has_remaining_floor_surfaces()) if is_done_floor else (not _has_remaining_cluster_parts(done_cid))
+				if prof_adm.admire_object_sec >= 0.05 and allow_admire:
 					_bot_admire_total = prof_adm.admire_object_sec
 					_bot_admire_t = prof_adm.admire_object_sec
 					_bot_admire_center = prev_target.get_world_bounds_info()["center"]
-					_bot_admire_label = _get_object_cluster_label(prev_target)
+					_bot_admire_label = "Floor" if is_done_floor else _get_object_cluster_label(prev_target)
 					_bot_admire_count += 1
 					_bot_target = null
 					_bot_active_cluster_id = -1
-					bot_status_changed.emit("Admiring " + _bot_admire_label, 1.0, "")
+					bot_status_changed.emit("Admiring %s (%.1fs)" % [_bot_admire_label, _bot_admire_t], 1.0, "")
 					_update_aim_and_fx(delta)
 					return
 			if _bot_queue.is_empty():
@@ -1815,9 +1818,22 @@ func _step_bot(delta: float) -> void:
 	if stream_obstructed:
 		_bot_blocked_t += delta
 		_bot_spray_hold_t = 0.0
-		if _bot_blocked_t > 0.30 and not is_huge_surface and not _bot_orbit_moving and _bot_target != null:
-			_bot_blocked_t = 0.0
-			_plan_next_ring_view(_bot_target)
+		if _bot_target != null:
+			if is_huge_surface:
+				# NEVER stand staring at an occluded floor/wall pixel behind a cone/barricade for 12s!
+				if _bot_blocked_t > 0.65 and _nav_escape_t <= 0.0:
+					_bot_retarget_t = 0.0
+					if _bot_blocked_t > 1.85:
+						_bot_blocked_t = 0.0
+						_bot_defer_target(_bot_target)
+						_bot_target = null
+						_bot_stall_t = 0.0
+						set_spraying(false)
+						return
+					_begin_nav_escape()
+			elif _bot_blocked_t > 0.30 and not _bot_orbit_moving:
+				_bot_blocked_t = 0.0
+				_plan_next_ring_view(_bot_target)
 	else:
 		_bot_blocked_t = 0.0
 
@@ -2162,6 +2178,19 @@ func _check_wand_clearance(space: PhysicsDirectSpaceState3D, eye_origin: Vector3
 			if scol is Node and (scol as Node).get_parent() is CleanableSurface:
 				hit_surf = (scol as Node).get_parent() as CleanableSurface
 	return {"blocked": blocked, "tip_inside": tip_inside, "pullback": pullback, "surface": hit_surf}
+
+
+func _has_remaining_floor_surfaces() -> bool:
+	if get_tree() == null:
+		return false
+	for node in get_tree().get_nodes_in_group("cleanable"):
+		if not (node is CleanableSurface):
+			continue
+		var s := node as CleanableSurface
+		if s.bot_role == CleanableSurface.BotRole.FLOOR and not s.is_completed and not _bot_skip.has(s.get_instance_id()):
+			if not _is_category_skipped(s):
+				return true
+	return false
 
 
 func _has_remaining_cluster_parts(cid: int) -> bool:

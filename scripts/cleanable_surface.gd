@@ -597,6 +597,39 @@ func bake_reachability(use_physics_probe: bool = true) -> Dictionary:
 	# chest plinth, birdbath base, or exterior corner trim behind boundary walls), auto-complete silently!
 	var final_buf := reach_buf
 	var final_reach := reach_count
+	if bot_role == BotRole.FLOOR and _tri_count <= 4 and space != null and mesh != null:
+		# Fine 20x20 downward probe for flat walkable FLOOR slabs: excludes ONLY the exact pixels
+		# buried underneath solid Dumpsters/Walls/Transformers/Barrels WITHOUT painting white holes
+		# around prop edges or wiping out half of a 2-triangle PlaneMesh!
+		var ab_f := mesh.get_aabb()
+		var cell_n := 20
+		var self_f: Array[RID] = []
+		for ch in get_children():
+			if ch is CollisionObject3D:
+				self_f.append((ch as CollisionObject3D).get_rid())
+		var occ_f := 0
+		var f_tot := cell_n * cell_n
+		for cz in range(cell_n):
+			for cx in range(cell_n):
+				var lx := lerpf(ab_f.position.x, ab_f.end.x, (float(cx) + 0.5) / float(cell_n))
+				var lz := lerpf(ab_f.position.z, ab_f.end.z, (float(cz) + 0.5) / float(cell_n))
+				var wp := to_global(Vector3(lx, 0.0, lz))
+				var dq := PhysicsRayQueryParameters3D.create(wp + Vector3(0.0, 0.55, 0.0), wp + Vector3(0.0, 0.02, 0.0))
+				dq.collision_mask = 1
+				dq.hit_from_inside = true
+				dq.exclude = self_f
+				if not space.intersect_ray(dq).is_empty():
+					occ_f += 1
+		var vis_frac := clampf(float(f_tot - occ_f) / float(f_tot), 0.25, 1.0)
+		_total_reachable = maxi(1, int(round(float(total) * vis_frac)))
+		_cleaned_count = 0
+		for y in range(res):
+			var r_o := y * res
+			for x in range(res):
+				if _mask_image.get_pixel(x, y).r >= 0.85:
+					_cleaned_count += 1
+		return {"reachable": _total_reachable, "total": total, "excluded": total - _total_reachable, "skipped_faces": 0}
+
 	if reachable_faces == 0 or final_reach <= 0:
 		_mask_image.fill(Color(1.0, 0.0, 0.0, 0.0))
 		_total_reachable = 1
@@ -971,12 +1004,12 @@ func get_dirty_point_from_view(prefer_pos: Vector3, check_los: bool = false, ign
 					if space.intersect_ray(lqf).is_empty():
 						return {"found": true, "facing": true, "pos": wp_f}
 					ray_checks += 1
-					if ray_checks >= 36:
-						return {"found": true, "facing": true, "pos": first_unseen}
+					if ray_checks >= 160:
+						return {"found": true, "facing": false, "pos": first_unseen}
 				else:
 					return {"found": true, "facing": true, "pos": wp_f}
 		if has_first_unseen:
-			return {"found": true, "facing": true, "pos": first_unseen}
+			return {"found": true, "facing": false, "pos": first_unseen}
 
 	for f in range(0, _tri_count, tri_step):
 		var i0 := _mdt.get_face_vertex(f, 0)
@@ -1154,17 +1187,18 @@ func apply_floor_bleed_world(world_pos: Vector3, world_radius: float, strength: 
 	var lp := to_local(world_pos)
 	if absf(lp.y) > 0.12:
 		return false
+	var eff_r := world_radius * 1.18
 	var ab := mesh.get_aabb()
 	var sx := maxf(0.05, ab.size.x)
 	var sz := maxf(0.05, ab.size.z)
-	if lp.x < ab.position.x - world_radius or lp.x > ab.end.x + world_radius:
+	if lp.x < ab.position.x - eff_r or lp.x > ab.end.x + eff_r:
 		return false
-	if lp.z < ab.position.z - world_radius or lp.z > ab.end.z + world_radius:
+	if lp.z < ab.position.z - eff_r or lp.z > ab.end.z + eff_r:
 		return false
 	var u := (lp.x - ab.position.x) / sx
 	var v := (lp.z - ab.position.z) / sz
-	var ru := clampf(world_radius / sx, 0.0005, 0.22)
-	var rv := clampf(world_radius / sz, 0.0005, 0.22)
+	var ru := clampf(eff_r / sx, 0.0005, 0.24)
+	var rv := clampf(eff_r / sz, 0.0005, 0.24)
 	if mode == 1:
 		_paint_foam_ellipse(Vector2(u, v), ru, rv)
 	elif mode == 2:
