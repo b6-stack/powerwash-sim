@@ -5,9 +5,19 @@ extends Node3D
 ## Ground pivot MUST sit at local y = 0.0.
 ## Child CleanableSurface nodes with bot_role = AUTO inherit default_bot_role and category_tags.
 
+enum OrientMode {
+	FREE = 0,
+	FACE_FOCAL = 1,
+	FACE_WALL_OUT = 2,
+	PAIR_WITH_SEAT = 3,
+}
+
 @export var prefab_id: String = "custom_prefab"
 @export var footprint_size: Vector2 = Vector2(1.0, 1.0)
 @export var clearance_margin: float = 0.25
+@export var walkway_clearance: float = 0.70 ## Minimum aisle clearance around this prefab when placed in levels.
+@export var front_axis_is_plus_z: bool = true ## Spatial contract: local +Z is ALWAYS the front/facing side.
+@export_enum("Free", "FaceFocal", "FaceWallOut", "PairWithSeat") var orient_mode: int = OrientMode.FREE
 @export_enum("Auto", "Floor", "Wall", "ThinHorizStrip", "Prop360", "TwoSidedLowTrim", "DecorOnly") var default_bot_role: int = CleanableSurface.BotRole.PROP_360
 @export var category_tags: PackedStringArray = PackedStringArray(["props"])
 @export var allow_buried_below_zero: bool = false
@@ -136,6 +146,49 @@ func validate() -> Dictionary:
 			warnings.append("Mesh footprint (%.2fx%.2f) exceeds declared footprint_size (%.2fx%.2f)" % [
 				actual_w, actual_d, footprint_size.x, footprint_size.y
 			])
+
+	# Placement coherence check #1: nested seating prefabs (e.g. chairs inside a cafe_set)
+	# MUST face inward toward the parent set center (dot >= 0.85)!
+	var nested_rects: Array[Dictionary] = []
+	for ch in get_children():
+		if ch is CleanablePrefab:
+			var np := ch as CleanablePrefab
+			var is_seat := np.category_tags.has("seating") or np.prefab_id.find("chair") >= 0
+			if is_seat and np.front_axis_is_plus_z:
+				var rel_pos := Vector3(np.position.x, 0.0, np.position.z)
+				if rel_pos.length() > 0.25:
+					var fwd := Vector3(np.transform.basis.z.x, 0.0, np.transform.basis.z.z).normalized()
+					var to_ctr := (-rel_pos).normalized()
+					var dot_val := fwd.dot(to_ctr)
+					if dot_val < 0.85:
+						errors.append("Nested seat '%s' faces away from set center (dot=%.2f; expected local +Z toward origin)" % [np.name, dot_val])
+			var hw := np.footprint_size.x * 0.5
+			var hd := np.footprint_size.y * 0.5
+			var ang := np.rotation.y
+			var r_hw := absf(cos(ang)) * hw + absf(sin(ang)) * hd
+			var r_hd := absf(sin(ang)) * hw + absf(cos(ang)) * hd
+			nested_rects.append({"name": np.name, "rect": Rect2(np.position.x - r_hw, np.position.z - r_hd, r_hw * 2.0, r_hd * 2.0)})
+
+	# Placement coherence check #2: nested child prefabs must not overlap each other
+	for i in range(nested_rects.size()):
+		for j in range(i + 1, nested_rects.size()):
+			var ri: Rect2 = nested_rects[i]["rect"]
+			var rj: Rect2 = nested_rects[j]["rect"]
+			if ri.intersects(rj):
+				var iv := ri.intersection(rj)
+				if iv.size.x > 0.05 and iv.size.y > 0.05:
+					errors.append("Nested prefabs '%s' and '%s' overlap (%s)" % [nested_rects[i]["name"], nested_rects[j]["name"], str(iv.size.snapped(Vector2(0.01, 0.01)))])
+
+	# Placement coherence check #3: explicit ApproachAnchors must sit outside solid prop footprint
+	if default_bot_role == CleanableSurface.BotRole.PROP_360:
+		var fp_rect := Rect2(-footprint_size.x * 0.45, -footprint_size.y * 0.45, footprint_size.x * 0.9, footprint_size.y * 0.9)
+		var ar := get_node_or_null("ApproachAnchors")
+		if ar != null:
+			for m in ar.get_children():
+				if m is Marker3D:
+					var mp := (m as Marker3D).position
+					if fp_rect.has_point(Vector2(mp.x, mp.z)):
+						errors.append("ApproachAnchor '%s' sits inside solid footprint" % m.name)
 
 	return {
 		"ok": errors.is_empty(),

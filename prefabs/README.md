@@ -13,10 +13,16 @@ Every new mesh, prop, pool, wall bay, or trim module MUST be created as a self-c
    - `TWO_SIDED_LOW_TRIM` (5) — pool coping / low divider needing opposite-side anchors
    - `DECOR_ONLY` (6) — non-cleanable water, soil, emissive glass/bulbs
 4. **Explicit `category_tags`**: Tag every prefab cleanly (`walls`, `floors`, `glass`, `pools`, `furniture`, `seating`, `fixtures`, `trim`, `gutters`, `decor`) for the Priority Queue and `BotProfile` personalities.
-5. **Approach Anchors**: Add `Marker3D` nodes under `ApproachAnchors/` at safe standing height `y = 0`.
-6. **Verify in isolation before level placement**:
+5. **Forward Axis & Placement Coherence**:
+   - **Local `+Z` is ALWAYS the front** (where chairs, benches, loungers, signs, and heaters face).
+   - **Nested set prefabs** (e.g., chairs inside `cafe_set.tscn`) MUST face inward toward the set center (`dot >= 0.85`) and never overlap sibling footprints.
+   - Set `walkway_clearance` (default `0.70 m`) and `orient_mode` (`FREE`, `FACE_FOCAL`, `FACE_WALL_OUT`, `PAIR_WITH_SEAT`).
+   - Every spawner in `level_generator.gd` MUST reserve its real footprint (`_mark_occupied` / `_find_open_spot`), keep doorway aprons clear (`_reserve_entry_apron`), and pair seating with bins (`_spawn_bench_with_bin`).
+6. **Approach Anchors**: Add `Marker3D` nodes under `ApproachAnchors/` at safe standing height `y = 0`, outside the solid prop footprint.
+7. **Verify in isolation AND across 24 generated levels before shipping**:
    ```powershell
    & "D:\ProgrammingRepo\Godot\Godot_v4.7.2-stable_win64_console.exe" --headless --path "d:\ProgrammingRepo\PowerWash" --script res://tests/prefab_harness.gd -- res://prefabs/<cat>/<name>.tscn
+   & "D:\ProgrammingRepo\Godot\Godot_v4.7.2-stable_win64_console.exe" --headless --path "d:\ProgrammingRepo\PowerWash" --script res://tests/placement_audit.gd
    ```
 
 ## Scaffolding a new prefab

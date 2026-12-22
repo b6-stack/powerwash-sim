@@ -439,9 +439,10 @@ func _spawn_inground_pool(parent: Node3D, pos: Vector3) -> void:
 		_add_part(p, "Pool Ladder Drop", Vector3(lx - 0.16, 0.52, lz), Vector3.ZERO, METAL_LIGHT, 5, 2, 28, 0.0, 4, 0.02, [0.026, 0.026, 0.82, 10])
 	for ry in [0.24, 0.48]:
 		_add_part(p, "Pool Ladder Rung", Vector3(lx - 0.16, ry, 0), Vector3(0.08, 0.03, 0.52), METAL_LIGHT, 5, 3, 24, 0.008)
-	# Loungers sit cleanly on patio facing north toward pool (headrest south = yaw 0)
-	_spawn_pool_lounger(p, Vector3(-1.5, 0.0, pd * 0.5 + 2.15), 0)
-	_spawn_pool_lounger(p, Vector3(0.4, 0.0, pd * 0.5 + 2.15), 0)
+	# Loungers sit cleanly on patio facing north toward pool center (local +Z = facing side!)
+	for lx_pos in [-1.5, 0.4]:
+		var lpos := Vector3(lx_pos, 0.0, pd * 0.5 + 2.15)
+		_spawn_pool_lounger(p, lpos, _yaw_toward(lpos, Vector3.ZERO))
 
 
 func _spawn_aboveground_pool(parent: Node3D, pos: Vector3) -> void:
@@ -681,31 +682,34 @@ func _build_city_alley(player_node: Node3D) -> void:
 	_add_part(self, "Transformer Cabinet", Vector3(3.4, 0.72, 1.2), Vector3(0.75, 1.42, 1.15), Color(0.36, 0.44, 0.40), 5, 3, 64, 0.025)
 	_reserve(3.4, 1.2, 0.9, 0.9)
 
-	# Stacked Wooden Pallets & Metal Drums (scaled by density!)
+	# Keep both utility door aprons clear so barrels/pallets never block alley doors!
+	_reserve_rect(-4.2, -0.3, -2.5, 1.9)
+	_reserve_rect(2.5, -4.7, 4.2, -2.5)
+
+	# Stacked Wooden Pallets & Metal Drums with walkway clearance (scaled by density!)
 	var extra_drums := int(round(5.0 * _density))
 	for i in range(extra_drums):
-		var px := _rng.randf_range(-3.1, 3.1)
-		var pz := _rng.randf_range(-3.6, 5.2)
-		if _reserve(px, pz, 0.45, 0.45):
+		var dspot := _find_open_spot(-3.1, 3.1, -3.6, 5.2, 0.42, 0.42, 0.55, 16)
+		if bool(dspot["ok"]):
+			var dp: Vector3 = dspot["pos"]
 			var dcols := [Color(0.24, 0.42, 0.66), Color(0.72, 0.26, 0.20), Color(0.78, 0.66, 0.22)]
 			var dcol: Color = dcols[i % 3]
-			_add_part(self, "Metal Barrel", Vector3(px, 0.45, pz), Vector3.ZERO, dcol, 5, 2, 44, 0.0, 4, 0.02, [0.28, 0.28, 0.88, 14])
+			_add_part(self, "Metal Barrel", Vector3(dp.x, 0.45, dp.z), Vector3.ZERO, dcol, 5, 2, 44, 0.0, 4, 0.02, [0.28, 0.28, 0.88, 14])
 
 	var extra_pallets := int(round(3.0 * _density))
 	for i in range(extra_pallets):
-		var px := _rng.randf_range(-2.8, 2.8)
-		var pz := _rng.randf_range(-3.2, 4.8)
-		if _reserve(px, pz, 0.75, 0.65):
-			_add_part(self, "Wood Pallet", Vector3(px, 0.09, pz), Vector3(1.22, 0.16, 1.02), WOOD, 3, 4, 52, 0.01, 5, 0.04, [], [], false, Vector3(0, _rng.randf_range(-18, 18), 0))
+		var pspot := _find_open_spot(-2.8, 2.8, -3.2, 4.8, 0.72, 0.62, 0.65, 16)
+		if bool(pspot["ok"]):
+			var pp: Vector3 = pspot["pos"]
+			_add_part(self, "Wood Pallet", Vector3(pp.x, 0.09, pp.z), Vector3(1.22, 0.16, 1.02), WOOD, 3, 4, 52, 0.01, 5, 0.04, [], [], false, Vector3(0, _rng.randf_range(-18, 18), 0))
 			if i == 0:
-				_add_part(self, "Wood Crate", Vector3(px, 0.44, pz), Vector3(0.68, 0.54, 0.68), WOOD_DARK, 3, 3, 48, 0.018)
+				_add_part(self, "Wood Crate", Vector3(pp.x, 0.44, pp.z), Vector3(0.68, 0.54, 0.68), WOOD_DARK, 3, 3, 48, 0.018)
 
-	# Extra safety cones scattered near hazards
+	# Extra safety cones scattered near hazards with clean spacing
 	for _i in range(int(round(4.0 * _density))):
-		var cx := _rng.randf_range(-2.6, 2.6)
-		var cz := _rng.randf_range(-2.8, 5.2)
-		if _reserve(cx, cz, 0.30, 0.30):
-			_spawn_safety_cone(self, Vector3(cx, 0, cz))
+		var cspot := _find_open_spot(-2.6, 2.6, -2.8, 5.2, 0.28, 0.28, 0.50, 14)
+		if bool(cspot["ok"]):
+			_spawn_safety_cone(self, cspot["pos"])
 
 	if player_node:
 		player_node.position = Vector3(0.0, 0.95, 5.8)
@@ -810,10 +814,10 @@ func _build_restaurant_exterior(player_node: Node3D) -> void:
 		_add_part(ht, "Heater Pole", Vector3(0, 1.38, 0), Vector3.ZERO, METAL_LIGHT, 5, 2, 32, 0.0, 4, 0.02, [0.04, 0.04, 1.15, 10])
 		_add_part(ht, "Heater Reflector", Vector3(0, 2.02, 0), Vector3.ZERO, METAL_LIGHT, 5, 5, 48, 0.0, 4, 0.02, [], [HEATER_DOME, 14])
 
-	# Keep bistro doorway clear & give every bistro set comfortable aisle clearance!
+	# Keep bistro doorway clear & frame entrance cleanly with planters!
 	_reserve_entry_apron(fz, 2.0, 2.4)
-	_spawn_urn_planter(self, Vector3(-2.1, 0, -2.0))
-	_spawn_urn_planter(self, Vector3(2.1, 0, -2.0))
+	_spawn_urn_planter(self, Vector3(-2.45, 0, -2.0))
+	_spawn_urn_planter(self, Vector3(2.45, 0, -2.0))
 	_spawn_trash_bin(self, Vector3(5.6, 0, 5.8), awning_a)
 	_spawn_lamp_post(self, Vector3(-5.8, 0, 5.6))
 	_spawn_lamp_post(self, Vector3(5.8, 0, -1.2))

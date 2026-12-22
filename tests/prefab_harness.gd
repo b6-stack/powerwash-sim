@@ -123,6 +123,10 @@ func _physics_process(_d: float) -> bool:
 				_prefab_path.get_file(), str(val_ok), int(rep["part_count"]), int(rep["anchor_count"]),
 				str(rep["errors"]), str(rep["warnings"])
 			])
+			if not val_ok:
+				print("[PREFAB:%s] FAIL static coherence/validation errors!" % _prefab_path.get_file())
+				quit(1)
+				return true
 		# 2. Bake tiny runtime NavMesh for the test room
 		LevelNavBaker.bake_level_navmesh(_room, true)
 		_parts = _collect(_prefab)
