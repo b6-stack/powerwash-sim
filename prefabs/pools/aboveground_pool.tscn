@@ -1,0 +1,106 @@
+[gd_scene load_steps=5 format=3]
+
+[ext_resource type="Script" path="res://scripts/cleanable_prefab.gd" id="1_prefab"]
+[ext_resource type="Script" path="res://scripts/cleanable_surface.gd" id="2_surf"]
+
+[sub_resource type="StandardMaterial3D" id="Mat_AGWater"]
+albedo_color = Color(0.16, 0.66, 0.86, 1)
+metallic = 0.08
+roughness = 0.15
+
+[sub_resource type="CylinderMesh" id="Mesh_AGWater"]
+material = SubResource("Mat_AGWater")
+top_radius = 2.16
+bottom_radius = 2.16
+height = 0.1
+radial_segments = 20
+
+[node name="AboveGroundPool" type="Node3D"]
+script = ExtResource("1_prefab")
+prefab_id = "aboveground_pool"
+footprint_size = Vector2(5.6, 5.4)
+clearance_margin = 0.4
+default_bot_role = 4
+category_tags = PackedStringArray("pools")
+
+[node name="WallTimber" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.61, 0)
+script = ExtResource("2_surf")
+surface_title = "Pool Wall Timber"
+mask_resolution = 80
+clean_color = Color(0.56, 0.38, 0.24, 1)
+dirt_color = Color(0.24, 0.19, 0.14, 1)
+grime_accent = Color(0.14, 0.18, 0.11, 1)
+surface_style = 3
+mesh_shape = 2
+cyl_top_radius = 2.25
+cyl_bottom_radius = 2.25
+cyl_height = 1.22
+cyl_segments = 20
+bot_role = 4
+category_tags = PackedStringArray("pools")
+
+[node name="TopRim" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.27, 0)
+script = ExtResource("2_surf")
+surface_title = "Pool Top Rim"
+mask_resolution = 64
+clean_color = Color(0.86, 0.84, 0.79, 1)
+dirt_color = Color(0.24, 0.19, 0.14, 1)
+grime_accent = Color(0.14, 0.18, 0.11, 1)
+surface_style = 11
+mesh_shape = 2
+cyl_top_radius = 2.36
+cyl_bottom_radius = 2.36
+cyl_height = 0.1
+cyl_segments = 20
+bot_role = 4
+category_tags = PackedStringArray("pools", "trim")
+
+[node name="PoolWater" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.23, 0)
+mesh = SubResource("Mesh_AGWater")
+
+[node name="StepLow" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.22, 2.55)
+script = ExtResource("2_surf")
+surface_title = "Pool Step Low"
+mask_resolution = 28
+clean_color = Color(0.84, 0.82, 0.78, 1)
+dirt_color = Color(0.24, 0.19, 0.14, 1)
+grime_accent = Color(0.14, 0.18, 0.11, 1)
+surface_style = 4
+mesh_shape = 3
+box_size = Vector3(0.58, 0.44, 0.22)
+bevel_size = 0.01
+bot_role = 4
+category_tags = PackedStringArray("pools")
+
+[node name="StepHigh" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.68, 2.45)
+script = ExtResource("2_surf")
+surface_title = "Pool Step High"
+mask_resolution = 28
+clean_color = Color(0.84, 0.82, 0.78, 1)
+dirt_color = Color(0.24, 0.19, 0.14, 1)
+grime_accent = Color(0.14, 0.18, 0.11, 1)
+surface_style = 4
+mesh_shape = 3
+box_size = Vector3(0.58, 0.48, 0.22)
+bevel_size = 0.01
+bot_role = 4
+category_tags = PackedStringArray("pools")
+
+[node name="ApproachAnchors" type="Node3D" parent="."]
+
+[node name="Front" type="Marker3D" parent="ApproachAnchors"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 4.3)
+
+[node name="Back" type="Marker3D" parent="ApproachAnchors"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, -4.1)
+
+[node name="Left" type="Marker3D" parent="ApproachAnchors"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -4.1, 0, 0)
+
+[node name="Right" type="Marker3D" parent="ApproachAnchors"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 4.1, 0, 0)

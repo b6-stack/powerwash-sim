@@ -1,0 +1,110 @@
+[gd_scene load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://scripts/cleanable_prefab.gd" id="1_prefab"]
+[ext_resource type="Script" path="res://scripts/cleanable_surface.gd" id="2_surf"]
+
+[node name="Barricade" type="Node3D"]
+script = ExtResource("1_prefab")
+prefab_id = "barricade"
+footprint_size = Vector2(1.75, 0.55)
+clearance_margin = 0.35
+default_bot_role = 4
+category_tags = PackedStringArray("fixtures")
+
+[node name="LegFL" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.72, 0.44, 0.14)
+script = ExtResource("2_surf")
+surface_title = "Barricade Leg FL"
+mask_resolution = 28
+clean_color = Color(0.7, 0.72, 0.74, 1)
+dirt_color = Color(0.24, 0.19, 0.14, 1)
+grime_accent = Color(0.14, 0.18, 0.11, 1)
+surface_style = 5
+mesh_shape = 3
+box_size = Vector3(0.06, 0.88, 0.06)
+bevel_size = 0.008
+bot_role = 4
+
+[node name="LegBL" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -0.72, 0.44, -0.14)
+script = ExtResource("2_surf")
+surface_title = "Barricade Leg BL"
+mask_resolution = 28
+clean_color = Color(0.7, 0.72, 0.74, 1)
+dirt_color = Color(0.24, 0.19, 0.14, 1)
+grime_accent = Color(0.14, 0.18, 0.11, 1)
+surface_style = 5
+mesh_shape = 3
+box_size = Vector3(0.06, 0.88, 0.06)
+bevel_size = 0.008
+bot_role = 4
+
+[node name="LegFR" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.72, 0.44, 0.14)
+script = ExtResource("2_surf")
+surface_title = "Barricade Leg FR"
+mask_resolution = 28
+clean_color = Color(0.7, 0.72, 0.74, 1)
+dirt_color = Color(0.24, 0.19, 0.14, 1)
+grime_accent = Color(0.14, 0.18, 0.11, 1)
+surface_style = 5
+mesh_shape = 3
+box_size = Vector3(0.06, 0.88, 0.06)
+bevel_size = 0.008
+bot_role = 4
+
+[node name="LegBR" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.72, 0.44, -0.14)
+script = ExtResource("2_surf")
+surface_title = "Barricade Leg BR"
+mask_resolution = 28
+clean_color = Color(0.7, 0.72, 0.74, 1)
+dirt_color = Color(0.24, 0.19, 0.14, 1)
+grime_accent = Color(0.14, 0.18, 0.11, 1)
+surface_style = 5
+mesh_shape = 3
+box_size = Vector3(0.06, 0.88, 0.06)
+bevel_size = 0.008
+bot_role = 4
+
+[node name="RailTop" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.76, 0)
+script = ExtResource("2_surf")
+surface_title = "Barricade Rail Top"
+mask_resolution = 44
+clean_color = Color(0.95, 0.42, 0.12, 1)
+dirt_color = Color(0.24, 0.19, 0.14, 1)
+grime_accent = Color(0.14, 0.18, 0.11, 1)
+surface_style = 0
+mesh_shape = 3
+box_size = Vector3(1.66, 0.18, 0.08)
+bevel_size = 0.01
+bot_role = 4
+
+[node name="RailLow" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.44, 0)
+script = ExtResource("2_surf")
+surface_title = "Barricade Rail Low"
+mask_resolution = 44
+clean_color = Color(0.94, 0.94, 0.92, 1)
+dirt_color = Color(0.24, 0.19, 0.14, 1)
+grime_accent = Color(0.14, 0.18, 0.11, 1)
+surface_style = 0
+mesh_shape = 3
+box_size = Vector3(1.66, 0.16, 0.08)
+bevel_size = 0.01
+bot_role = 4
+
+[node name="ApproachAnchors" type="Node3D" parent="."]
+
+[node name="Front" type="Marker3D" parent="ApproachAnchors"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 2.0)
+
+[node name="Back" type="Marker3D" parent="ApproachAnchors"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, -2.0)
+
+[node name="Left" type="Marker3D" parent="ApproachAnchors"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -2.2, 0, 0)
+
+[node name="Right" type="Marker3D" parent="ApproachAnchors"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 2.2, 0, 0)

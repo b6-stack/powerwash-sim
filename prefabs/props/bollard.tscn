@@ -1,0 +1,74 @@
+[gd_scene load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://scripts/cleanable_prefab.gd" id="1_prefab"]
+[ext_resource type="Script" path="res://scripts/cleanable_surface.gd" id="2_surf"]
+
+[node name="Bollard" type="Node3D"]
+script = ExtResource("1_prefab")
+prefab_id = "bollard"
+footprint_size = Vector2(0.4, 0.4)
+clearance_margin = 0.3
+default_bot_role = 4
+category_tags = PackedStringArray("fixtures")
+
+[node name="Base" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.03, 0)
+script = ExtResource("2_surf")
+surface_title = "Bollard Base"
+mask_resolution = 28
+clean_color = Color(0.28, 0.3, 0.32, 1)
+dirt_color = Color(0.24, 0.19, 0.14, 1)
+grime_accent = Color(0.14, 0.18, 0.11, 1)
+surface_style = 4
+mesh_shape = 2
+cyl_top_radius = 0.14
+cyl_bottom_radius = 0.16
+cyl_height = 0.06
+cyl_segments = 12
+bot_role = 4
+
+[node name="Post" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.49, 0)
+script = ExtResource("2_surf")
+surface_title = "Bollard Post"
+mask_resolution = 36
+clean_color = Color(0.32, 0.35, 0.38, 1)
+dirt_color = Color(0.24, 0.19, 0.14, 1)
+grime_accent = Color(0.14, 0.18, 0.11, 1)
+surface_style = 5
+mesh_shape = 2
+cyl_top_radius = 0.085
+cyl_bottom_radius = 0.09
+cyl_height = 0.86
+cyl_segments = 12
+bot_role = 4
+
+[node name="Cap" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.955, 0)
+script = ExtResource("2_surf")
+surface_title = "Bollard Cap"
+mask_resolution = 28
+clean_color = Color(0.92, 0.78, 0.24, 1)
+dirt_color = Color(0.24, 0.19, 0.14, 1)
+grime_accent = Color(0.14, 0.18, 0.11, 1)
+surface_style = 5
+mesh_shape = 2
+cyl_top_radius = 0.072
+cyl_bottom_radius = 0.088
+cyl_height = 0.07
+cyl_segments = 12
+bot_role = 4
+
+[node name="ApproachAnchors" type="Node3D" parent="."]
+
+[node name="Front" type="Marker3D" parent="ApproachAnchors"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 1.6)
+
+[node name="Back" type="Marker3D" parent="ApproachAnchors"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, -1.6)
+
+[node name="Left" type="Marker3D" parent="ApproachAnchors"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -1.6, 0, 0)
+
+[node name="Right" type="Marker3D" parent="ApproachAnchors"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 1.6, 0, 0)

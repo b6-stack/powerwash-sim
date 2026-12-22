@@ -1,0 +1,88 @@
+[gd_scene load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://scripts/cleanable_prefab.gd" id="1_prefab"]
+[ext_resource type="Script" path="res://scripts/cleanable_surface.gd" id="2_surf"]
+
+[node name="SafetyCone" type="Node3D"]
+script = ExtResource("1_prefab")
+prefab_id = "safety_cone"
+footprint_size = Vector2(0.45, 0.45)
+clearance_margin = 0.3
+default_bot_role = 4
+category_tags = PackedStringArray("fixtures")
+
+[node name="Base" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.025, 0)
+script = ExtResource("2_surf")
+surface_title = "Cone Base"
+mask_resolution = 28
+clean_color = Color(0.16, 0.16, 0.18, 1)
+dirt_color = Color(0.24, 0.19, 0.14, 1)
+grime_accent = Color(0.14, 0.18, 0.11, 1)
+surface_style = 4
+mesh_shape = 3
+box_size = Vector3(0.38, 0.05, 0.38)
+bevel_size = 0.008
+bot_role = 4
+
+[node name="LowerBody" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.25, 0)
+script = ExtResource("2_surf")
+surface_title = "Safety Cone Body"
+mask_resolution = 36
+clean_color = Color(0.95, 0.42, 0.12, 1)
+dirt_color = Color(0.24, 0.19, 0.14, 1)
+grime_accent = Color(0.14, 0.18, 0.11, 1)
+surface_style = 5
+mesh_shape = 2
+cyl_top_radius = 0.095
+cyl_bottom_radius = 0.145
+cyl_height = 0.4
+cyl_segments = 12
+bot_role = 4
+
+[node name="Collar" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.51, 0)
+script = ExtResource("2_surf")
+surface_title = "Cone Collar"
+mask_resolution = 28
+clean_color = Color(0.95, 0.96, 0.98, 1)
+dirt_color = Color(0.24, 0.19, 0.14, 1)
+grime_accent = Color(0.14, 0.18, 0.11, 1)
+surface_style = 0
+mesh_shape = 2
+cyl_top_radius = 0.072
+cyl_bottom_radius = 0.095
+cyl_height = 0.12
+cyl_segments = 12
+bot_role = 4
+
+[node name="Tip" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.65, 0)
+script = ExtResource("2_surf")
+surface_title = "Cone Tip"
+mask_resolution = 24
+clean_color = Color(0.95, 0.42, 0.12, 1)
+dirt_color = Color(0.24, 0.19, 0.14, 1)
+grime_accent = Color(0.14, 0.18, 0.11, 1)
+surface_style = 5
+mesh_shape = 2
+cyl_top_radius = 0.04
+cyl_bottom_radius = 0.072
+cyl_height = 0.16
+cyl_segments = 12
+bot_role = 4
+
+[node name="ApproachAnchors" type="Node3D" parent="."]
+
+[node name="Front" type="Marker3D" parent="ApproachAnchors"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 1.6)
+
+[node name="Back" type="Marker3D" parent="ApproachAnchors"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, -1.6)
+
+[node name="Left" type="Marker3D" parent="ApproachAnchors"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -1.6, 0, 0)
+
+[node name="Right" type="Marker3D" parent="ApproachAnchors"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 1.6, 0, 0)

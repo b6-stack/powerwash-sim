@@ -199,34 +199,31 @@ func _add_omni(parent: Node3D, pos: Vector3, col: Color, energy: float, rng_m: f
 
 # ─── Shared Articulated Props ─────────────────────────────────────────────────
 
+const PREFAB_SAFETY_CONE := preload("res://prefabs/props/safety_cone.tscn")
+const PREFAB_BARRICADE := preload("res://prefabs/props/barricade.tscn")
+const PREFAB_BOLLARD := preload("res://prefabs/props/bollard.tscn")
+const PREFAB_CAFE_SET := preload("res://prefabs/props/cafe_set.tscn")
+
 func _spawn_safety_cone(parent: Node3D, pos: Vector3) -> void:
-	var grp := Node3D.new()
+	var grp := PREFAB_SAFETY_CONE.instantiate() as Node3D
 	grp.position = pos
 	parent.add_child(grp)
-	_add_part(grp, "Cone Base", Vector3(0, 0.025, 0), Vector3(0.36, 0.04, 0.36), Color(0.16, 0.16, 0.18), 4, 3, 32, 0.008)
-	_add_part(grp, "Safety Cone", Vector3(0, 0.045, 0), Vector3.ZERO, ORANGE_SAFE, 5, 5, 36, 0.0, 4, 0.02, [], [CONE_PROFILE, 12])
-	_add_part(grp, "Cone Collar", Vector3(0, 0.44, 0), Vector3.ZERO, Color(0.95, 0.96, 0.98), 0, 2, 28, 0.0, 4, 0.02, [0.072, 0.095, 0.10, 12])
 
 
 func _spawn_barricade(parent: Node3D, pos: Vector3, yaw: float = 0.0) -> void:
-	var grp := Node3D.new()
+	var grp := PREFAB_BARRICADE.instantiate() as Node3D
 	grp.position = pos
 	grp.rotation_degrees.y = yaw
 	parent.add_child(grp)
-	for sx in [-0.72, 0.72]:
-		_add_part(grp, "Barricade Leg", Vector3(sx, 0.45, 0.16), Vector3(0.06, 0.92, 0.06), METAL_LIGHT, 5, 3, 28, 0.008, 4, 0.02, [], [], false, Vector3(-16, 0, 0))
-		_add_part(grp, "Barricade Leg", Vector3(sx, 0.45, -0.16), Vector3(0.06, 0.92, 0.06), METAL_LIGHT, 5, 3, 28, 0.008, 4, 0.02, [], [], false, Vector3(16, 0, 0))
-	_add_part(grp, "Barricade Rail Top", Vector3(0, 0.78, 0), Vector3(1.68, 0.18, 0.06), ORANGE_SAFE, 0, 3, 48, 0.01)
-	_add_part(grp, "Barricade Rail Low", Vector3(0, 0.46, 0), Vector3(1.68, 0.16, 0.06), Color(0.94, 0.94, 0.92), 0, 3, 48, 0.01)
 
 
 func _spawn_bollard(parent: Node3D, pos: Vector3, col: Color = METAL) -> void:
-	var grp := Node3D.new()
+	var grp := PREFAB_BOLLARD.instantiate() as Node3D
 	grp.position = pos
 	parent.add_child(grp)
-	_add_part(grp, "Bollard Base", Vector3(0, 0.03, 0), Vector3.ZERO, CONCRETE_DARK, 4, 2, 28, 0.0, 4, 0.02, [0.14, 0.16, 0.05, 12])
-	_add_part(grp, "Bollard Post", Vector3(0, 0.48, 0), Vector3.ZERO, col, 5, 2, 36, 0.0, 4, 0.02, [0.085, 0.09, 0.86, 12])
-	_add_part(grp, "Bollard Cap", Vector3(0, 0.93, 0), Vector3.ZERO, Color(0.92, 0.78, 0.24), 5, 2, 28, 0.0, 4, 0.02, [0.072, 0.088, 0.07, 12])
+	var post := grp.find_child("Post", false, false) as CleanableSurface
+	if post != null:
+		post.clean_color = col
 
 
 const PREFAB_LAMP_POST := preload("res://prefabs/props/lamp_post.tscn")
@@ -243,28 +240,12 @@ func _spawn_lamp_post(parent: Node3D, pos: Vector3) -> void:
 
 
 func _spawn_cafe_set(parent: Node3D, pos: Vector3, umbrella_col: Color, with_umbrella: bool = true) -> void:
-	var grp := Node3D.new()
+	var grp := PREFAB_CAFE_SET.instantiate() as Node3D
 	grp.position = pos
 	parent.add_child(grp)
-	_add_part(grp, "Cafe Table Base", Vector3(0, 0.04, 0), Vector3.ZERO, METAL, 5, 2, 36, 0.0, 4, 0.02, [0.22, 0.30, 0.07, 14])
-	_add_part(grp, "Cafe Table Post", Vector3(0, 0.38, 0), Vector3.ZERO, METAL, 5, 2, 32, 0.0, 4, 0.02, [0.045, 0.055, 0.65, 10])
-	_add_part(grp, "Cafe Tabletop", Vector3(0, 0.73, 0), Vector3.ZERO, WOOD, 3, 2, 64, 0.0, 4, 0.02, [0.58, 0.58, 0.06, 16])
 	if with_umbrella:
-		_add_part(grp, "Umbrella Pole", Vector3(0, 1.42, 0), Vector3.ZERO, WOOD_DARK, 3, 2, 32, 0.0, 4, 0.02, [0.028, 0.028, 1.80, 10])
-		_add_part(grp, "Umbrella Canopy", Vector3(0, 2.02, 0), Vector3.ZERO, umbrella_col, 0, 5, 72, 0.0, 4, 0.02, [], [UMBRELLA_PROFILE, 8])
-
-	for i in range(2):
-		var side := -1.0 if i == 0 else 1.0
-		var cg := Node3D.new()
-		cg.position = Vector3(side * 0.84, 0, 0)
-		cg.rotation_degrees.y = 0.0 if i == 0 else 180.0
-		grp.add_child(cg)
-		_add_part(cg, "Chair Seat", Vector3(0, 0.45, 0), Vector3(0.46, 0.05, 0.46), WOOD, 3, 4, 44, 0.01, 4, 0.02)
-		_add_part(cg, "Chair Back", Vector3(-0.20, 0.76, 0), Vector3(0.05, 0.40, 0.42), WOOD, 3, 4, 44, 0.01, 3, 0.025)
-		for lx in [-0.18, 0.18]:
-			for lz in [-0.18, 0.18]:
-				var h := 0.96 if lx < 0.0 else 0.44
-				_add_part(cg, "Chair Leg", Vector3(lx, h * 0.5 + 0.005, lz), Vector3.ZERO, METAL, 5, 2, 24, 0.0, 4, 0.02, [0.02, 0.016, h, 8])
+		_add_part(grp, "Umbrella Pole", Vector3(0, 1.68, 0), Vector3.ZERO, WOOD_DARK, 3, 2, 32, 0.0, 4, 0.02, [0.028, 0.028, 1.80, 10])
+		_add_part(grp, "Umbrella Canopy", Vector3(0, 2.28, 0), Vector3.ZERO, umbrella_col, 0, 5, 72, 0.0, 4, 0.02, [], [UMBRELLA_PROFILE, 8])
 
 
 func _spawn_urn_planter(parent: Node3D, pos: Vector3, bush_col: Color = FOLIAGE) -> void:
