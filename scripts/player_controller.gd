@@ -1339,7 +1339,7 @@ func _step_bot(delta: float) -> void:
 		move_and_slide()
 		var eye_a := camera.global_position if camera else global_position + Vector3(0.0, 0.6, 0.0)
 		var phase := 1.0 - (_bot_admire_t / maxf(0.05, _bot_admire_total))
-		var glance_off := Vector3(sin(phase * TAU) * 0.16, sin(phase * PI) * 0.06, 0.0)
+		var glance_off := Vector3(sin(phase * TAU) * 0.28, sin(phase * PI) * 0.09, 0.0)
 		var look_a := (_bot_admire_center + glance_off) - eye_a
 		if look_a.length_squared() > 0.02:
 			var h_a := Vector2(look_a.x, look_a.z).length()
@@ -1353,8 +1353,8 @@ func _step_bot(delta: float) -> void:
 				camera.rotation.x = _pitch
 		_update_aim_and_fx(delta)
 		if _bot_hud_t <= 0.0:
-			_bot_hud_t = 0.25
-			bot_status_changed.emit("Admiring " + _bot_admire_label, 1.0, "")
+			_bot_hud_t = 0.20
+			bot_status_changed.emit("Admiring %s (%.1fs)" % [_bot_admire_label, _bot_admire_t], 1.0, "")
 		return
 
 	var prev_target := _bot_target
@@ -1483,7 +1483,9 @@ func _step_bot(delta: float) -> void:
 				if next_names.size() >= 3:
 					break
 		var view_tag := ""
-		if not is_huge_surface and _bot_ring_valid_count > 0:
+		if _nav_escape_t > 0.0:
+			view_tag = " [routing around obstacle]"
+		elif not is_huge_surface and _bot_ring_valid_count > 0:
 			var deg := _bot_ring_goal_slot * 15 if _bot_ring_goal_slot >= 0 else 0
 			view_tag = " [%d/%d views • %d°]" % [_bot_ring_valid_count, BOT_RING_SLOTS, deg]
 		bot_status_changed.emit(_bot_target.surface_title + view_tag, cur_ratio, ", ".join(next_names))
@@ -1748,7 +1750,7 @@ func _step_bot(delta: float) -> void:
 				break
 		# Windowed net-displacement stuck detector (catches sliding/jittering against walls & loungers!)
 		_bot_progress_t += delta * (2.0 if head_on_wall else 1.0)
-		if _bot_progress_t >= 0.85:
+		if _bot_progress_t >= 0.60:
 			var net_xz := Vector2(global_position.x - _bot_progress_anchor.x, global_position.z - _bot_progress_anchor.z).length()
 			_bot_progress_anchor = global_position
 			_bot_progress_t = 0.0

@@ -190,7 +190,7 @@ func _add_part(
 	return node
 
 
-func _add_decor_box(parent: Node3D, pos: Vector3, size: Vector3, col: Color, rough: float = 0.7, metal: float = 0.0, emission: Color = Color.BLACK, emit_energy: float = 0.0) -> void:
+func _add_decor_box(parent: Node3D, pos: Vector3, size: Vector3, col: Color, rough: float = 0.7, metal: float = 0.0, emission: Color = Color.BLACK, emit_energy: float = 0.0, solid: bool = false) -> void:
 	var m := MeshInstance3D.new()
 	var bm := BoxMesh.new()
 	bm.size = size
@@ -206,6 +206,17 @@ func _add_decor_box(parent: Node3D, pos: Vector3, size: Vector3, col: Color, rou
 	m.material_override = mat
 	m.position = pos
 	parent.add_child(m)
+	if solid:
+		var sb := StaticBody3D.new()
+		sb.collision_layer = 2 # Blocks Player/Bot (mask=3) & NavMesh without interfering with spray rays!
+		sb.collision_mask = 0
+		sb.position = pos
+		var cs := CollisionShape3D.new()
+		var bs := BoxShape3D.new()
+		bs.size = size
+		cs.shape = bs
+		sb.add_child(cs)
+		parent.add_child(sb)
 
 
 func _add_decor_cyl(parent: Node3D, pos: Vector3, rt: float, rb: float, h: float, col: Color, rough: float = 0.5, metal: float = 0.0, emission: Color = Color.BLACK, emit_energy: float = 0.0, alpha: float = 1.0) -> void:
@@ -600,8 +611,8 @@ func _build_office_courtyard(player_node: Node3D) -> void:
 	# Seamless side wing walls extending to perimeter walls when _scale > 1.0!
 	var wing_span := maxf(0.0, (fw * 0.5) - 7.5)
 	if wing_span > 0.1:
-		_add_part(self, "Office Wing Wall L", Vector3(-7.5 - wing_span * 0.5, 2.2, fz), Vector3(wing_span + 0.2, 4.4, 0.55), CONCRETE, 4, 3, 80, 0.03)
-		_add_part(self, "Office Wing Wall R", Vector3(7.5 + wing_span * 0.5, 2.2, fz), Vector3(wing_span + 0.2, 4.4, 0.55), CONCRETE, 4, 3, 80, 0.03)
+		_add_part(self, "Office Wing Wall L", Vector3(-7.5 - wing_span * 0.5, 2.2, fz), Vector3(wing_span + 0.6, 4.4, 0.55), CONCRETE, 4, 3, 80, 0.03)
+		_add_part(self, "Office Wing Wall R", Vector3(7.5 + wing_span * 0.5, 2.2, fz), Vector3(wing_span + 0.6, 4.4, 0.55), CONCRETE, 4, 3, 80, 0.03)
 	_add_part(self, "Office Header", Vector3(0, 3.85, fz + 0.05), Vector3(fw + 0.6, 1.15, 0.65), CONCRETE_DARK, 4, 3, 96, 0.03)
 	_add_part(self, "Office Canopy", Vector3(0, 3.22, fz + 0.95), Vector3(6.2, 0.16, 1.85), METAL, 5, 3, 80, 0.02)
 	_add_part(self, "Office Gutter", Vector3(0, 3.24, fz + 1.86), Vector3(6.3, 0.12, 0.14), METAL_LIGHT, 5, 3, 56, 0.015)
@@ -617,9 +628,9 @@ func _build_office_courtyard(player_node: Node3D) -> void:
 	lob.name = "OfficeLobby"
 	add_child(lob)
 	_add_decor_box(lob, Vector3(0, 0.015, -6.2), Vector3(12.6, 0.03, 4.4), Color(0.84, 0.82, 0.78), 0.25)
-	_add_decor_box(lob, Vector3(0, 2.0, -8.3), Vector3(12.6, 4.0, 0.2), Color(0.88, 0.86, 0.82), 0.85)
-	_add_decor_box(lob, Vector3(-6.2, 2.0, -6.2), Vector3(0.2, 4.0, 4.4), Color(0.86, 0.84, 0.80), 0.85)
-	_add_decor_box(lob, Vector3(6.2, 2.0, -6.2), Vector3(0.2, 4.0, 4.4), Color(0.86, 0.84, 0.80), 0.85)
+	_add_decor_box(lob, Vector3(0, 2.0, -8.3), Vector3(12.6, 4.0, 0.2), Color(0.88, 0.86, 0.82), 0.85, 0.0, Color.BLACK, 0.0, true)
+	_add_decor_box(lob, Vector3(-6.2, 2.0, -6.2), Vector3(0.2, 4.0, 4.4), Color(0.86, 0.84, 0.80), 0.85, 0.0, Color.BLACK, 0.0, true)
+	_add_decor_box(lob, Vector3(6.2, 2.0, -6.2), Vector3(0.2, 4.0, 4.4), Color(0.86, 0.84, 0.80), 0.85, 0.0, Color.BLACK, 0.0, true)
 	_add_decor_box(lob, Vector3(0, 3.7, -6.2), Vector3(12.6, 0.2, 4.4), Color(0.95, 0.94, 0.92), 0.9)
 	# Filthy carpets inside the lobby that transform into vibrant royal blue / slate teal!
 	_add_part(lob, "Lobby Entry Runner Carpet", Vector3(0, 0.04, -4.6), Vector3(2.3, 0.03, 2.2), Color(0.14, 0.34, 0.62), 12, 1, 96)
@@ -643,10 +654,10 @@ func _build_office_courtyard(player_node: Node3D) -> void:
 	var hw := fw * 0.5
 	var south_z := -4.0 + fd
 	for sx in [-hw, hw]:
-		_add_part(self, "Courtyard Wall", Vector3(sx, 1.35, center_z), Vector3(0.42, 2.7, fd + 0.4), CONCRETE, 4, 3, 112, 0.03)
-		_add_part(self, "Wall Coping", Vector3(sx, 2.76, center_z), Vector3(0.54, 0.12, fd + 0.5), STONE_LIGHT, 4, 3, 80, 0.025)
-	_add_part(self, "South Wall", Vector3(0, 1.35, south_z), Vector3(fw + 0.4, 2.7, 0.42), CONCRETE, 4, 3, 128, 0.03)
-	_add_part(self, "South Coping", Vector3(0, 2.76, south_z), Vector3(fw + 0.5, 0.12, 0.54), STONE_LIGHT, 4, 3, 96, 0.025)
+		_add_part(self, "Courtyard Wall", Vector3(sx, 1.35, center_z), Vector3(0.42, 2.7, fd + 0.8), CONCRETE, 4, 3, 112, 0.03)
+		_add_part(self, "Wall Coping", Vector3(sx, 2.76, center_z), Vector3(0.54, 0.12, fd + 0.9), STONE_LIGHT, 4, 3, 80, 0.025)
+	_add_part(self, "South Wall", Vector3(0, 1.35, south_z), Vector3(fw + 0.8, 2.7, 0.42), CONCRETE, 4, 3, 128, 0.03)
+	_add_part(self, "South Coping", Vector3(0, 2.76, south_z), Vector3(fw + 0.9, 0.12, 0.54), STONE_LIGHT, 4, 3, 96, 0.025)
 
 	# Central Tiered Fountain (non-overlapping vertical spacing + opaque glossy water = zero flicker!)
 	var fnt := Node3D.new()
@@ -869,9 +880,9 @@ func _build_restaurant_exterior(player_node: Node3D) -> void:
 	bi.name = "BistroInterior"
 	add_child(bi)
 	_add_decor_box(bi, Vector3(0, 0.015, -5.4), Vector3(13.2, 0.03, 4.4), Color(0.46, 0.28, 0.16), 0.45)
-	_add_decor_box(bi, Vector3(0, 1.85, -7.5), Vector3(13.2, 3.7, 0.2), Color(0.84, 0.72, 0.56), 0.88)
-	_add_decor_box(bi, Vector3(-6.5, 1.85, -5.4), Vector3(0.2, 3.7, 4.4), Color(0.82, 0.70, 0.54), 0.88)
-	_add_decor_box(bi, Vector3(6.5, 1.85, -5.4), Vector3(0.2, 3.7, 4.4), Color(0.82, 0.70, 0.54), 0.88)
+	_add_decor_box(bi, Vector3(0, 1.85, -7.5), Vector3(13.2, 3.7, 0.2), Color(0.84, 0.72, 0.56), 0.88, 0.0, Color.BLACK, 0.0, true)
+	_add_decor_box(bi, Vector3(-6.5, 1.85, -5.4), Vector3(0.2, 3.7, 4.4), Color(0.82, 0.70, 0.54), 0.88, 0.0, Color.BLACK, 0.0, true)
+	_add_decor_box(bi, Vector3(6.5, 1.85, -5.4), Vector3(0.2, 3.7, 4.4), Color(0.82, 0.70, 0.54), 0.88, 0.0, Color.BLACK, 0.0, true)
 	_add_decor_box(bi, Vector3(0, 3.55, -5.4), Vector3(13.2, 0.2, 4.4), Color(0.32, 0.24, 0.18), 0.9)
 	# Filthy carpets inside the Bistro that wash clean to rich burgundy wine & warm terracotta!
 	_add_part(bi, "Bistro Entry Carpet", Vector3(0, 0.04, -4.4), Vector3(2.2, 0.03, 2.4), Color(0.58, 0.14, 0.20), 12, 1, 96)
@@ -890,10 +901,10 @@ func _build_restaurant_exterior(player_node: Node3D) -> void:
 
 	# Enclosed Patio Side Walls & Wrought-Iron Railing
 	for sx in [-hw, hw]:
-		_add_part(self, "Patio Brick Wall", Vector3(sx, 1.25, center_z), Vector3(0.42, 2.5, fd + 0.4), BRICK, 2, 3, 112, 0.025)
-		_add_part(self, "Wall Coping", Vector3(sx, 2.56, center_z), Vector3(0.54, 0.12, fd + 0.5), STONE_LIGHT, 4, 3, 80, 0.02)
-	_add_part(self, "South Patio Wall", Vector3(0, 0.65, south_z), Vector3(fw + 0.4, 1.3, 0.38), BRICK, 2, 3, 112, 0.025)
-	_add_part(self, "South Wall Coping", Vector3(0, 1.36, south_z), Vector3(fw + 0.5, 0.12, 0.50), STONE_LIGHT, 4, 3, 96, 0.02)
+		_add_part(self, "Patio Brick Wall", Vector3(sx, 1.25, center_z), Vector3(0.42, 2.5, fd + 0.8), BRICK, 2, 3, 112, 0.025)
+		_add_part(self, "Wall Coping", Vector3(sx, 2.56, center_z), Vector3(0.54, 0.12, fd + 0.9), STONE_LIGHT, 4, 3, 80, 0.02)
+	_add_part(self, "South Patio Wall", Vector3(0, 0.65, south_z), Vector3(fw + 0.8, 1.3, 0.38), BRICK, 2, 3, 112, 0.025)
+	_add_part(self, "South Wall Coping", Vector3(0, 1.36, south_z), Vector3(fw + 0.9, 0.12, 0.50), STONE_LIGHT, 4, 3, 96, 0.02)
 
 	# Chalkboard A-Frame Menu Sign & Host Podium
 	var aframe := Node3D.new()
@@ -966,9 +977,9 @@ func _build_procedural_backyard(player_node: Node3D) -> void:
 	hi.name = "HouseInterior"
 	add_child(hi)
 	_add_decor_box(hi, Vector3(0, 0.015, -5.0), Vector3(12, 0.03, 4.0), Color(0.56, 0.36, 0.22), 0.45)
-	_add_decor_box(hi, Vector3(0, 1.7, -7.0), Vector3(12, 3.4, 0.2), Color(0.92, 0.88, 0.78), 0.9)
-	_add_decor_box(hi, Vector3(-5.9, 1.7, -5.0), Vector3(0.2, 3.4, 4.0), Color(0.90, 0.86, 0.76), 0.9)
-	_add_decor_box(hi, Vector3(5.9, 1.7, -5.0), Vector3(0.2, 3.4, 4.0), Color(0.90, 0.86, 0.76), 0.9)
+	_add_decor_box(hi, Vector3(0, 1.7, -7.0), Vector3(12, 3.4, 0.2), Color(0.92, 0.88, 0.78), 0.9, 0.0, Color.BLACK, 0.0, true)
+	_add_decor_box(hi, Vector3(-5.9, 1.7, -5.0), Vector3(0.2, 3.4, 4.0), Color(0.90, 0.86, 0.76), 0.9, 0.0, Color.BLACK, 0.0, true)
+	_add_decor_box(hi, Vector3(5.9, 1.7, -5.0), Vector3(0.2, 3.4, 4.0), Color(0.90, 0.86, 0.76), 0.9, 0.0, Color.BLACK, 0.0, true)
 	_add_decor_box(hi, Vector3(0, 3.3, -5.0), Vector3(12, 0.2, 4.0), Color(0.96, 0.95, 0.92), 0.9)
 	# Filthy Living Room Carpet & Entry Rug that transform from muddy grime to bright teal/sage!
 	_add_part(hi, "Living Room Carpet", Vector3(0, 0.04, -4.6), Vector3(4.2, 0.03, 2.5), Color(0.18, 0.56, 0.54), 12, 1, 112)
@@ -976,23 +987,27 @@ func _build_procedural_backyard(player_node: Node3D) -> void:
 	_add_decor_box(hi, Vector3(0, 0.48, -6.2), Vector3(2.8, 0.72, 0.9), Color(0.30, 0.48, 0.56), 0.88)
 	_add_omni(hi, Vector3(0, 2.5, -4.8), Color(1.0, 0.84, 0.56), 2.5, 8.5)
 
-	# Modular zero-overlap perimeter walls: corner posts own intersections, wall bays span strictly between!
+	# Modular seamless perimeter walls: corner posts cap all 4 intersections & bays tuck cleanly inside!
 	for sx in [-hw, hw]:
-		var cp := PREFAB_CORNER_POST.instantiate() as Node3D
-		cp.name = "CornerPost" + ("W" if sx < 0 else "E")
-		cp.position = Vector3(sx, 0, south_z)
-		add_child(cp)
+		var cp_s := PREFAB_CORNER_POST.instantiate() as Node3D
+		cp_s.name = "CornerPost" + ("W" if sx < 0 else "E")
+		cp_s.position = Vector3(sx, 0, south_z)
+		add_child(cp_s)
+		var cp_n := PREFAB_CORNER_POST.instantiate() as Node3D
+		cp_n.name = "CornerPostN" + ("W" if sx < 0 else "E")
+		cp_n.position = Vector3(sx, 0, -3.0)
+		add_child(cp_n)
 		var wbay := PREFAB_WALL_BAY.instantiate() as Node3D
 		wbay.name = "EstateWallBay" + ("W" if sx < 0 else "E")
-		wbay.position = Vector3(sx, 0, center_z - 0.14)
+		wbay.position = Vector3(sx, 0, center_z)
 		wbay.rotation_degrees.y = 90.0 if sx < 0 else -90.0
-		wbay.scale = Vector3(maxf(0.5, (fd - 0.56) / 4.0), 1.0, 1.0)
+		wbay.scale = Vector3(maxf(0.5, (fd + 0.30) / 4.0), 1.0, 1.0)
 		add_child(wbay)
 	var sbay := PREFAB_WALL_BAY.instantiate() as Node3D
 	sbay.name = "SouthEstateWallBay"
 	sbay.position = Vector3(0, 0, south_z)
 	sbay.rotation_degrees.y = 180.0
-	sbay.scale = Vector3(maxf(0.5, (fw - 0.56) / 4.0), 1.0, 1.0)
+	sbay.scale = Vector3(maxf(0.5, (fw + 0.24) / 4.0), 1.0, 1.0)
 	add_child(sbay)
 
 	# Keep patio doors clear & place pool/spa first so seating sets face the focal point cleanly!

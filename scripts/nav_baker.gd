@@ -26,14 +26,48 @@ static func bake_level_navmesh(scene_root: Node3D, exclude_water: bool = true) -
 	nm.geometry_collision_mask = 1
 
 	var src := NavigationMeshSourceGeometryData3D.new()
-	_gather_geometry(scene_root, src, exclude_water)
+	var playable_rect := _get_playable_rect(scene_root)
+	_gather_geometry(scene_root, src, exclude_water, playable_rect)
 	if src.has_data():
 		NavigationServer3D.bake_from_source_geometry_data(nm, src)
 	region.navigation_mesh = nm
 	return region
 
 
-static func _gather_geometry(node: Node, src: NavigationMeshSourceGeometryData3D, exclude_water: bool) -> void:
+static func _get_playable_rect(scene_root: Node) -> Rect2:
+	var bw := scene_root.find_child("InvisibleBounds", true, false)
+	if bw == null:
+		bw = scene_root.find_child("BoundaryWalls", true, false)
+	if bw == null:
+		return Rect2()
+	var x_vals: Array = []
+	var z_vals: Array = []
+	for ch in bw.get_children():
+		var sb := ch as StaticBody3D
+		if sb == null:
+			continue
+		for sub in sb.get_children():
+			if sub is CollisionShape3D and (sub as CollisionShape3D).shape is BoxShape3D:
+				var sz := ((sub as CollisionShape3D).shape as BoxShape3D).size
+				var p := (sub as CollisionShape3D).global_position
+				if sz.x > sz.z * 2.0:
+					z_vals.append([p.z, sz.z * 0.5])
+				elif sz.z > sz.x * 2.0:
+					x_vals.append([p.x, sz.x * 0.5])
+	if x_vals.size() < 2 or z_vals.size() < 2:
+		return Rect2()
+	x_vals.sort_custom(func(a, b): return float(a[0]) < float(b[0]))
+	z_vals.sort_custom(func(a, b): return float(a[0]) < float(b[0]))
+	var x0 := float(x_vals[0][0]) + float(x_vals[0][1])
+	var x1 := float(x_vals[x_vals.size() - 1][0]) - float(x_vals[x_vals.size() - 1][1])
+	var z0 := float(z_vals[0][0]) + float(z_vals[0][1])
+	var z1 := float(z_vals[z_vals.size() - 1][0]) - float(z_vals[z_vals.size() - 1][1])
+	if x1 > x0 + 1.0 and z1 > z0 + 1.0:
+		return Rect2(x0, z0, x1 - x0, z1 - z0)
+	return Rect2()
+
+
+static func _gather_geometry(node: Node, src: NavigationMeshSourceGeometryData3D, exclude_water: bool, playable_rect: Rect2 = Rect2()) -> void:
 	# Skip player, HUD, particles, and explicitly excluded non-walkable nodes (shrubs, foliage, etc.)
 	if node is CharacterBody3D or node is CanvasLayer or node is CPUParticles3D:
 		return
@@ -79,7 +113,9 @@ static func _gather_geometry(node: Node, src: NavigationMeshSourceGeometryData3D
 		return
 	if node is StaticBody3D:
 		var sb := node as StaticBody3D
-		if (sb.collision_layer & 1) == 0:
+		# Include BOTH solid geometry (layer 1) AND InvisibleBounds walls (layer 2)
+		# so the NavMesh NEVER bakes walkable ground outside the playable arena!
+		if (sb.collision_layer & 3) == 0:
 			return
 		var parent := sb.get_parent()
 		if parent is CleanableSurface:
@@ -121,11 +157,22 @@ static func _gather_geometry(node: Node, src: NavigationMeshSourceGeometryData3D
 						src.add_faces(faces, cshape.global_transform)
 				elif cshape.shape is WorldBoundaryShape3D:
 					var pm := PlaneMesh.new()
-					pm.size = Vector2(60.0, 60.0)
-					src.add_faces(pm.get_faces(), cshape.global_transform)
+					var xf_wb := cshape.global_transform
+					if playable_rect.size.x > 1.0 and playable_rect.size.y > 1.0:
+						# Bake walkable ground STRICTLY inside InvisibleBounds/BoundaryWalls —
+						# ZERO outer NavMesh donut outside the walls!
+						pm.size = playable_rect.size
+						xf_wb.origin = Vector3(
+							playable_rect.position.x + playable_rect.size.x * 0.5,
+							xf_wb.origin.y,
+							playable_rect.position.y + playable_rect.size.y * 0.5
+						)
+					else:
+						pm.size = Vector2(60.0, 60.0)
+					src.add_faces(pm.get_faces(), xf_wb)
 		return
 	for ch in node.get_children():
-		_gather_geometry(ch, src, exclude_water)
+		_gather_geometry(ch, src, exclude_water, playable_rect)
 
 
 static func is_nav_ready(world: World3D) -> bool:

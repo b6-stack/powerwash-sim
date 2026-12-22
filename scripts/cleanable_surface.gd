@@ -478,9 +478,11 @@ func bake_reachability(use_physics_probe: bool = true) -> Dictionary:
 		_rasterize_tri_uv(geo_buf, res, uv0, uv1, uv2)
 
 		# Occlusion probe: catches inner slat gaps (2.5cm), flush wall backs, buried copings/skimmers, AND leg caps!
+		# NEVER run the 9cm centroid probe on flat walkable FLOOR slabs — a drain grate or wall edge near a giant
+		# PlaneMesh triangle centroid used to wipe out 49% of the floor slab, creating a hard straight seam!
 		var occluded := false
 		var self_rids: Array[RID] = []
-		if space != null:
+		if space != null and bot_role != BotRole.FLOOR:
 			for ch in get_children():
 				if ch is CollisionObject3D:
 					self_rids.append((ch as CollisionObject3D).get_rid())
