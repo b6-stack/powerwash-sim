@@ -1,0 +1,22 @@
+[gd_resource type="Resource" script_class="BotProfile" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://scripts/bot_profile.gd" id="1_bp"]
+
+[resource]
+script = ExtResource("1_bp")
+id = "groundskeeper"
+display_name = "The Groundskeeper"
+description = "Tackles the yard and floors first, then walls and gutters, then finishes pools and every prop."
+nozzle_narrow_ratio = 0.85
+nozzle_pinpoint_ratio = 0.94
+foam_preference = 0.45
+foam_duration_sec = 0.9
+standoff_offset_m = 0.05
+standoff_jitter_m = 0.06
+pace_multiplier = 1.0
+order_mode = 0
+tie_break_randomness = 0.04
+direction_flip_chance = 0.1
+finish_prop_strictness = 1.0
+admire_object_sec = 1.2
+default_priority_order = PackedStringArray("floors", "walls", "gutters", "pools", "trim", "glass", "furniture", "fixtures")

@@ -3,7 +3,7 @@ extends Node
 ## Global game state, persistent options, bankroll, scoring, and job configuration.
 
 const SAVE_PATH := "user://powerwash_save.cfg"
-const APP_VERSION := "v0.9.44"
+const APP_VERSION := "v0.9.45"
 
 const DEFAULT_PRIORITY_CATEGORIES := ["glass", "furniture", "fixtures", "pools", "trim", "gutters", "walls", "floors"]
 
@@ -32,6 +32,7 @@ const BOT_PROFILE_PATHS := [
 	"res://resources/bot_profiles/speedrunner.tres",
 	"res://resources/bot_profiles/detailer.tres",
 	"res://resources/bot_profiles/laid_back.tres",
+	"res://resources/bot_profiles/groundskeeper.tres",
 ]
 
 const VISION_PALETTES := [

@@ -2158,16 +2158,21 @@ func _rebuild_bot_queue() -> void:
 		items.append(s)
 
 	# Group ALL dirty surfaces into atomic object clusters; cluster rank = min priority rank among its parts!
+	# (Note: for mixed pool+deck clusters like InGroundPool, rank by the non-floor parts when any exist so
+	#  open yard floors run cleanly first without dragging pool copings/ladders ahead of walls!)
 	var clusters_by_id: Dictionary = {}
 	for s in items:
 		var cid := _get_object_cluster_id(s)
 		var rank := _get_priority_rank(s)
+		var is_flr := (_infer_category_tag(s) == "floors")
 		var ctr: Vector3 = s.get_world_bounds_info()["center"]
 		var rad: float = float(s.get_world_bounds_info()["radius"])
 		if not clusters_by_id.has(cid):
 			clusters_by_id[cid] = {
 				"cid": cid,
 				"rank": rank,
+				"non_floor_rank": 999 if is_flr else rank,
+				"has_non_floor": not is_flr,
 				"sum": ctr,
 				"count": 1,
 				"max_y": ctr.y,
@@ -2177,6 +2182,9 @@ func _rebuild_bot_queue() -> void:
 		else:
 			var entry: Dictionary = clusters_by_id[cid]
 			entry["rank"] = mini(int(entry["rank"]), rank)
+			if not is_flr:
+				entry["has_non_floor"] = true
+				entry["non_floor_rank"] = mini(int(entry["non_floor_rank"]), rank)
 			entry["sum"] = (entry["sum"] as Vector3) + ctr
 			entry["count"] = int(entry["count"]) + 1
 			entry["max_y"] = maxf(float(entry["max_y"]), ctr.y)
@@ -2195,7 +2203,7 @@ func _rebuild_bot_queue() -> void:
 				return ha
 			return (a.get_world_bounds_info()["center"] as Vector3).y > (b.get_world_bounds_info()["center"] as Vector3).y
 		)
-		var rk := int(e["rank"])
+		var rk := int(e["non_floor_rank"]) if bool(e["has_non_floor"]) else int(e["rank"])
 		if not buckets.has(rk):
 			buckets[rk] = []
 		(buckets[rk] as Array).append(e)
