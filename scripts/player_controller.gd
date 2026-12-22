@@ -319,6 +319,17 @@ func _begin_nav_escape() -> void:
 				best_dir = dir
 	_nav_escape_last_dir = best_dir
 	_nav_escape_fail_count += 1
+	# Hard loop breaker: if escaping fails 3 times in a row on the same target (e.g. tight outer corner post),
+	# defer the target cleanly instead of ping-ponging in a routing loop!
+	if _nav_escape_fail_count >= 3 and _bot_target != null and is_instance_valid(_bot_target):
+		_bot_defer_target(_bot_target)
+		_bot_target = null
+		_nav_escape_fail_count = 0
+		_nav_escape_t = 0.0
+		_bot_stall_t = 0.0
+		_bot_blocked_t = 0.0
+		set_spraying(false)
+		return
 	_nav_escape_origin = global_position
 	_nav_escape_goal = global_position + best_dir * 2.6
 	_nav_escape_t = 1.65
@@ -1896,6 +1907,8 @@ func _build_bot_ring_map(surf: CleanableSurface) -> void:
 		if pd.length_squared() > 0.04:
 			ladder_deck_dir = pd.normalized()
 
+	var playable_ring := LevelNavBaker._get_playable_rect(get_tree().current_scene) if (get_tree() != null and get_tree().current_scene != null) else Rect2()
+	var has_ring_bounds := (playable_ring.size.x > 1.0 and playable_ring.size.y > 1.0)
 	for s in range(BOT_RING_SLOTS):
 		var ang := (float(s) / float(BOT_RING_SLOTS)) * TAU
 		var dir := Vector3(cos(ang), 0.0, sin(ang))
@@ -1931,6 +1944,8 @@ func _build_bot_ring_map(surf: CleanableSurface) -> void:
 				continue
 			var fy: float = (gh["position"] as Vector3).y
 			var stand_pos := Vector3(cand.x, fy, cand.z)
+			if has_ring_bounds and not playable_ring.grow(-0.30).has_point(Vector2(stand_pos.x, stand_pos.z)):
+				continue
 
 			# 2. Player body clearance check (layers 1 | 2 catches walls, InvisibleBounds & props!)
 			var sq := PhysicsShapeQueryParameters3D.new()

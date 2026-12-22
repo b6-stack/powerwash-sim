@@ -209,7 +209,8 @@ func _setup_mesh() -> void:
 			mask_resolution = mini(maxi(mask_resolution, 256), 256)
 		elif max_dim >= 5.0:
 			mask_resolution = maxi(mask_resolution, 192)
-		# Area-scaled completion threshold: eliminates tedious final-pixel hunting on tiny brackets/handles/legs!
+		# Area-scaled completion threshold: eliminates tedious final-pixel hunting on tiny brackets/handles/legs
+		# AND keeps perimeter fences, walls, copings & corner post caps forgiving so outer corner faces never stall!
 		if not is_glass and completion_threshold >= 0.93:
 			var s_a := aabb.size
 			var approx_area := 2.0 * (s_a.x * s_a.y + s_a.y * s_a.z + s_a.x * s_a.z)
@@ -217,6 +218,9 @@ func _setup_mesh() -> void:
 				completion_threshold = 0.89
 			elif approx_area < 1.35:
 				completion_threshold = 0.92
+		var tl_ct := surface_title.to_lower()
+		if tl_ct.find("post cap") >= 0 or tl_ct.find("corner post") >= 0 or tl_ct.find("wall coping") >= 0 or tl_ct.find("wall bay") >= 0 or tl_ct.find("south wall") >= 0 or tl_ct.find("courtyard wall") >= 0 or tl_ct.find("patio brick wall") >= 0 or tl_ct.find("south patio wall") >= 0 or tl_ct.find("fence") >= 0 or tl_ct.find("alley end") >= 0 or tl_ct.find("alley brick wall") >= 0 or tl_ct.find("alley coping") >= 0:
+			completion_threshold = minf(completion_threshold, 0.78)
 		if mesh_shape == 0 and box_size == Vector3.ZERO:
 			_world_span = maxf(1.0, max_dim)
 		elif is_glass:

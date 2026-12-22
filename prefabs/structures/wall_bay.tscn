@@ -27,6 +27,7 @@ surface_style = 2
 mesh_shape = 3
 box_size = Vector3(4.0, 2.68, 0.4)
 bevel_size = 0.02
+completion_threshold = 0.78
 bot_role = 2
 category_tags = PackedStringArray("walls")
 
@@ -42,6 +43,7 @@ surface_style = 4
 mesh_shape = 3
 box_size = Vector3(4.0, 0.12, 0.52)
 bevel_size = 0.018
+completion_threshold = 0.78
 bot_role = 3
 category_tags = PackedStringArray("trim")
 
