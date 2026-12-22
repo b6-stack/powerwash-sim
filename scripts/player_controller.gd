@@ -302,7 +302,7 @@ func _begin_nav_escape() -> void:
 		_nav_escape_sphere = SphereShape3D.new()
 		_nav_escape_sphere.radius = 0.36
 	var feet_y := maxf(0.0, global_position.y - 0.85)
-	var o_mid := Vector3(global_position.x, feet_y + 0.56, global_position.z) # sweeps y=0.20..0.92m (EVERY prop!)
+	var o_mid := Vector3(global_position.x, feet_y + 0.44, global_position.z) # sweeps y=0.08..0.80m (catches 0.29m lounger frames & legs!)
 	var o_hi := Vector3(global_position.x, feet_y + 1.15, global_position.z)  # sweeps y=0.79..1.51m (walls/tables)
 	var prev_failed := _nav_escape_last_dir if _nav_escape_fail_count > 0 else _bot_last_move_dir
 	var best_dir := -prev_failed if prev_failed.length_squared() > 0.1 else Vector3.BACK
@@ -1766,7 +1766,8 @@ func _step_bot(delta: float) -> void:
 				# Check rear clearance BEFORE backing up so the bot never pins itself against pools/walls/loungers!
 				var back_clear := true
 				if space_mv != null:
-					var rq_b := PhysicsRayQueryParameters3D.create(global_position + Vector3(0, -0.50, 0), global_position + Vector3(0, -0.50, 0) - fwd_dir * 0.95)
+					var bk_y := maxf(0.0, global_position.y - 0.85) + 0.22
+					var rq_b := PhysicsRayQueryParameters3D.create(Vector3(global_position.x, bk_y, global_position.z), Vector3(global_position.x, bk_y, global_position.z) - fwd_dir * 0.95)
 					rq_b.collision_mask = 3
 					rq_b.exclude = [get_rid()]
 					back_clear = space_mv.intersect_ray(rq_b).is_empty()
@@ -1774,11 +1775,13 @@ func _step_bot(delta: float) -> void:
 					move_vec = -fwd_dir * 0.65
 
 	var pace_mult := _get_bot_profile().pace_multiplier
-	# Smooth shoulder-clearance deflection: if a corner grazes our shin/waist, curve around it cleanly!
+	# Smooth dual-height shin + waist deflection: catches 0.29m lounger frames & chair legs BEFORE touching them!
 	if move_vec.length_squared() > 0.15 and space_mv != null and _nav_escape_t <= 0.0:
 		var md := Vector3(move_vec.x, 0.0, move_vec.z).normalized()
-		var feet_s := Vector3(global_position.x, maxf(0.0, global_position.y - 0.85) + 0.30, global_position.z)
-		var f_hit := space_mv.intersect_ray(PhysicsRayQueryParameters3D.create(feet_s, feet_s + md * 0.72, 3, [get_rid()]))
+		var base_y := maxf(0.0, global_position.y - 0.85)
+		var f_hit := space_mv.intersect_ray(PhysicsRayQueryParameters3D.create(Vector3(global_position.x, base_y + 0.22, global_position.z), Vector3(global_position.x, base_y + 0.22, global_position.z) + md * 0.85, 3, [get_rid()]))
+		if f_hit.is_empty():
+			f_hit = space_mv.intersect_ray(PhysicsRayQueryParameters3D.create(Vector3(global_position.x, base_y + 0.55, global_position.z), Vector3(global_position.x, base_y + 0.55, global_position.z) + md * 0.80, 3, [get_rid()]))
 		if not f_hit.is_empty():
 			var fn: Vector3 = f_hit["normal"]
 			fn.y = 0.0
@@ -1787,7 +1790,7 @@ func _step_bot(delta: float) -> void:
 				var side_l := Vector3(-md.z, 0.0, md.x)
 				var side_r := -side_l
 				var go_l := side_l if side_l.dot(fn) >= 0.0 else side_r
-				move_vec = (md * 0.25 + go_l * 0.95).normalized() * move_vec.length()
+				move_vec = (md * 0.20 + go_l * 0.98).normalized() * move_vec.length()
 	var target_v := move_vec * (move_speed * 0.88 * speed_mult * pace_mult)
 	var vel_blend := 1.0 - exp(-(7.8 if _nav_escape_t > 0.0 else 4.2) * delta)
 	_bot_vel = _bot_vel.lerp(target_v, vel_blend)
@@ -1801,12 +1804,14 @@ func _step_bot(delta: float) -> void:
 
 	if move_vec.length_squared() > 0.08:
 		_bot_last_move_dir = Vector3(move_vec.x, 0.0, move_vec.z).normalized()
-		# Check if pushing headlong into a vertical prop/wall collider (not the floor!)
+		# Check if pushing into ANY prop/wall/low-lounger collider (flat ground has cn.y >= 0.95;
+		# low 0.29m lounger frames hit the curved capsule bottom with cn.y ~ 0.45..0.78!)
 		var head_on_wall := false
 		for ci in range(get_slide_collision_count()):
 			var col := get_slide_collision(ci)
 			var cn := col.get_normal()
-			if absf(cn.y) < 0.45 and _bot_last_move_dir.dot(Vector3(-cn.x, 0.0, -cn.z)) > 0.55:
+			var h_cn := Vector3(-cn.x, 0.0, -cn.z)
+			if cn.y < 0.82 and h_cn.length_squared() > 0.04 and _bot_last_move_dir.dot(h_cn.normalized()) > 0.35:
 				head_on_wall = true
 				break
 		# Windowed net-displacement stuck detector (catches sliding/jittering against walls & loungers!)
