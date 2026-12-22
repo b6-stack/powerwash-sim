@@ -106,6 +106,16 @@ var _bot_rng := RandomNumberGenerator.new()
 var _bot_standoff_jitter: float = 0.0
 var _bot_dir_flip: float = 1.0
 var _bot_active_cluster_id: int = -1
+var _bot_admire_t: float = 0.0
+var _bot_admire_total: float = 0.0
+var _bot_admire_center: Vector3 = Vector3.ZERO
+var _bot_admire_label: String = ""
+var _bot_admire_count: int = 0
+var _bot_blocked_t: float = 0.0
+var _wand_pullback_t: float = 0.0
+var _wand_blocked: bool = false
+var _wand_blocked_surf: CleanableSurface = null
+var _wand_probe_sphere: SphereShape3D = null
 var _nav_agent: NavigationAgent3D = null
 var _nav_bake_attempted: bool = false
 
@@ -964,6 +974,7 @@ func _update_aim_and_fx(delta: float) -> void:
 	var cam_fwd := -camera.global_transform.basis.z
 	var query := PhysicsRayQueryParameters3D.create(origin, origin + cam_fwd * max_range)
 	query.collision_mask = 1
+	query.hit_from_inside = true
 	query.exclude = [get_rid()]
 	var hit := space.intersect_ray(query)
 
@@ -989,45 +1000,64 @@ func _update_aim_and_fx(delta: float) -> void:
 		_last_in_range = clean_surf != null
 		target_changed.emit(t_name, t_ratio, _last_in_range)
 
-	# Wand recoil + zero-parallax aim convergence
+	# Wand recoil + zero-parallax aim convergence + anti-clipping lance pullback
 	var target_recoil := 1.0 if (_is_spraying and _tool_idx != ToolType.BUCKET) else 0.0
 	_recoil_t = move_toward(_recoil_t, target_recoil, delta * 9.0)
 	var vib := Vector3.ZERO
 	if _is_spraying and _tool_idx == ToolType.WASHER:
 		vib = Vector3(_rng.randf_range(-0.0028, 0.0028), _rng.randf_range(-0.0028, 0.0028), _rng.randf_range(-0.0020, 0.0020))
-	wand_pivot.position = _wand_base_pos + Vector3(0.0, -0.008 * _recoil_t, 0.032 * _recoil_t) + vib
+	var nom_wand_pos := _wand_base_pos + Vector3(0.0, -0.008 * _recoil_t, 0.032 * _recoil_t) + vib
+	wand_pivot.position = nom_wand_pos
 	if wand_pivot.global_position.distance_squared_to(aim_point) > 0.04:
 		wand_pivot.look_at(aim_point, camera.global_transform.basis.y)
+
+	# Mesh/collider clearance check from camera eye (rig base) -> nominal nozzle tip.
+	# Prevents the offset lance from clipping inside solid geometry or shooting out its back!
+	var nom_tip_pos := nozzle_tip.global_position
+	var clearance := _check_wand_clearance(space, origin, nom_tip_pos)
+	_wand_blocked = bool(clearance["blocked"])
+	_wand_blocked_surf = clearance["surface"] as CleanableSurface
+	var target_pull: float = float(clearance["pullback"])
+	_wand_pullback_t = move_toward(_wand_pullback_t, target_pull, delta * (9.0 if target_pull > _wand_pullback_t else 4.5))
+	if _wand_pullback_t > 0.001:
+		wand_pivot.position = nom_wand_pos + Vector3(0.0, 0.0, _wand_pullback_t)
 
 	var tip_pos := nozzle_tip.global_position
 	var fx_pos := aim_point
 	var fx_norm: Vector3 = hit["normal"] if has_hit else -cam_fwd
 	var fx_hit := has_hit
-	# Nozzle-tip occlusion ray: prevents the offset wand's stream from cutting through foreground objects/corners!
-	var to_aim := aim_point - tip_pos
-	var raw_jet_dist := clampf(to_aim.length(), 0.18, max_range)
-	if raw_jet_dist > 0.22 and to_aim.length_squared() > 0.001:
+	var hide_stream_inside := false
+	# Start stream occlusion trace from the camera base (unobstructed) when the wand is clipped/blocked,
+	# and clamp stream length to the first surface encountered so water never passes through meshes!
+	var ray_start := origin if _wand_blocked else tip_pos
+	var to_aim := aim_point - ray_start
+	var max_seg := clampf(to_aim.length(), 0.08, max_range)
+	if max_seg > 0.10 and to_aim.length_squared() > 0.001:
 		var n_dir := to_aim.normalized()
-		var n_query := PhysicsRayQueryParameters3D.create(tip_pos, tip_pos + n_dir * raw_jet_dist)
+		var n_query := PhysicsRayQueryParameters3D.create(ray_start, ray_start + n_dir * max_seg)
 		n_query.collision_mask = 1
+		n_query.hit_from_inside = true
 		n_query.exclude = [get_rid()]
 		var n_hit := space.intersect_ray(n_query)
 		if not n_hit.is_empty():
-			var n_dist := tip_pos.distance_to(n_hit["position"])
-			if n_dist < raw_jet_dist - 0.02:
-				raw_jet_dist = maxf(0.18, n_dist)
+			var n_dist := ray_start.distance_to(n_hit["position"])
+			if n_dist < max_seg - 0.02:
 				fx_pos = n_hit["position"]
 				fx_norm = n_hit["normal"]
 				fx_hit = true
-	var jet_dist := raw_jet_dist
+				if _wand_blocked and origin.distance_to(fx_pos) < origin.distance_to(nom_tip_pos) - 0.04:
+					hide_stream_inside = true
+	var jet_dist := clampf(tip_pos.distance_to(fx_pos), 0.12, max_range)
+	if _wand_blocked and bool(clearance["tip_inside"]):
+		hide_stream_inside = true
 	if _jet_mesh_inst:
-		var show_jet := _is_spraying and _tool_idx == ToolType.WASHER
+		var show_jet := _is_spraying and _tool_idx == ToolType.WASHER and not hide_stream_inside
 		_jet_mesh_inst.visible = show_jet
 		if show_jet:
 			_rebuild_jet_mesh(jet_dist)
 
 	if _foam_particles:
-		_foam_particles.emitting = _is_spraying and _tool_idx == ToolType.FOAM
+		_foam_particles.emitting = _is_spraying and _tool_idx == ToolType.FOAM and not hide_stream_inside
 
 	if fx_hit and (clean_surf != null or _is_spraying):
 		var hn: Vector3 = fx_norm
@@ -1100,6 +1130,7 @@ func _perform_spray_casts() -> void:
 		var dir := (cam_basis * local_dir).normalized()
 		var query := PhysicsRayQueryParameters3D.create(origin, origin + dir * max_range)
 		query.collision_mask = 1
+		query.hit_from_inside = true
 		query.exclude = [get_rid()]
 		var hit := space.intersect_ray(query)
 		if hit.is_empty():
@@ -1146,6 +1177,7 @@ func _perform_foam_casts() -> void:
 		var dir := (cam_basis * Vector3(offset, 0.0, -1.0)).normalized()
 		var query := PhysicsRayQueryParameters3D.create(origin, origin + dir * 7.2)
 		query.collision_mask = 1
+		query.hit_from_inside = true
 		query.exclude = [get_rid()]
 		var hit := space.intersect_ray(query)
 		if hit.is_empty():
@@ -1172,6 +1204,7 @@ func _perform_mop_casts() -> void:
 	var dir := (cam_basis * Vector3(0.0, 0.0, -1.0)).normalized()
 	var query := PhysicsRayQueryParameters3D.create(origin, origin + dir * 3.6)
 	query.collision_mask = 1
+	query.hit_from_inside = true
 	query.exclude = [get_rid()]
 	var hit := space.intersect_ray(query)
 	if hit.is_empty():
@@ -1203,6 +1236,36 @@ func _step_bot(delta: float) -> void:
 	_bot_sweep_t += delta
 	_bot_hud_t -= delta
 
+	# Admire freshly completed object cluster (never between legs/parts of the same object!)
+	if _bot_admire_t > 0.0:
+		_bot_admire_t = maxf(0.0, _bot_admire_t - delta)
+		set_spraying(false)
+		_bot_spray_hold_t = 0.0
+		_bot_vel = _bot_vel.lerp(Vector3.ZERO, 1.0 - exp(-8.0 * delta))
+		velocity.x = _bot_vel.x
+		velocity.z = _bot_vel.z
+		move_and_slide()
+		var eye_a := camera.global_position if camera else global_position + Vector3(0.0, 0.6, 0.0)
+		var phase := 1.0 - (_bot_admire_t / maxf(0.05, _bot_admire_total))
+		var glance_off := Vector3(sin(phase * TAU) * 0.16, sin(phase * PI) * 0.06, 0.0)
+		var look_a := (_bot_admire_center + glance_off) - eye_a
+		if look_a.length_squared() > 0.02:
+			var h_a := Vector2(look_a.x, look_a.z).length()
+			var ty := atan2(-look_a.x, -look_a.z)
+			var tp := clampf(atan2(look_a.y, maxf(0.05, h_a)), -1.15, 0.95)
+			var rb := 1.0 - exp(-5.0 * delta)
+			_yaw = lerp_angle(_yaw, ty, rb)
+			_pitch = lerpf(_pitch, tp, rb)
+			rotation.y = _yaw
+			if camera:
+				camera.rotation.x = _pitch
+		_update_aim_and_fx(delta)
+		if _bot_hud_t <= 0.0:
+			_bot_hud_t = 0.25
+			bot_status_changed.emit("Admiring " + _bot_admire_label, 1.0, "")
+		return
+
+	var prev_target := _bot_target
 	var need_new := (_bot_target == null or not is_instance_valid(_bot_target) or _bot_target.is_completed)
 	if need_new or _bot_retarget_t <= 0.0:
 		if need_new:
@@ -1210,7 +1273,23 @@ func _step_bot(delta: float) -> void:
 			# Instant cutoff on completion — zero wasted dead spray frames!
 			_bot_spray_hold_t = 0.0
 			_bot_foam_t = 0.0
+			_bot_blocked_t = 0.0
 			set_spraying(false)
+			# If an ENTIRE object cluster just finished (not just leg 1 -> leg 2!), take an admiring glance!
+			if prev_target != null and is_instance_valid(prev_target) and prev_target.is_completed:
+				var prof_adm := _get_bot_profile()
+				var done_cid := _get_object_cluster_id(prev_target)
+				if prof_adm.admire_object_sec >= 0.05 and not _has_remaining_cluster_parts(done_cid):
+					_bot_admire_total = prof_adm.admire_object_sec
+					_bot_admire_t = prof_adm.admire_object_sec
+					_bot_admire_center = prev_target.get_world_bounds_info()["center"]
+					_bot_admire_label = _get_object_cluster_label(prev_target)
+					_bot_admire_count += 1
+					_bot_target = null
+					_bot_active_cluster_id = -1
+					bot_status_changed.emit("Admiring " + _bot_admire_label, 1.0, "")
+					_update_aim_and_fx(delta)
+					return
 			if _bot_queue.is_empty():
 				_rebuild_bot_queue()
 			_bot_target = _pop_next_bot_target()
@@ -1515,16 +1594,47 @@ func _step_bot(delta: float) -> void:
 
 	_update_aim_and_fx(delta)
 
-	# Smooth Continuous Stream (held smoothly while facing dirt on active side; cleanly OFF while walking around!)
+	# Strict anti-clipping & no-shooting-through-objects guard:
+	# 1. Verify camera -> target_pos ray does NOT hit an unrelated foreground mesh.
+	# 2. Verify wand/nozzle mesh is NOT embedded inside an unrelated object.
 	var max_r: float = float(NOZZLES[_nozzle_idx]["range"]) + (float(get_node("/root/GameState").get_washer_range_bonus()) if has_node("/root/GameState") else 0.0)
 	var cam_fwd := -camera.global_transform.basis.z if camera else -global_transform.basis.z
 	var aim_dot := cam_fwd.dot(to_tgt.normalized()) if dist > 0.05 else 1.0
-	var locked_on: bool = (_bot_facing_dirty and not _bot_orbit_moving and aim_dot >= 0.90 and dist <= max_r + 0.5 and _bot_target != null and not _bot_target.is_completed)
+	var active_cid := _get_object_cluster_id(_bot_target) if (_bot_target != null and is_instance_valid(_bot_target)) else -1
+	var wand_blocked_foreign := false
+	if _wand_blocked:
+		wand_blocked_foreign = (_wand_blocked_surf == null) or (_get_object_cluster_id(_wand_blocked_surf) != active_cid)
+	var los_clear := true
+	if _bot_target != null and is_instance_valid(_bot_target) and get_world_3d() != null and dist > 0.15:
+		var l_space := get_world_3d().direct_space_state
+		var l_q := PhysicsRayQueryParameters3D.create(eye, _bot_target_pos)
+		l_q.collision_mask = 1
+		l_q.hit_from_inside = true
+		l_q.exclude = [get_rid()]
+		var l_hit := l_space.intersect_ray(l_q)
+		if not l_hit.is_empty():
+			var h_dist := eye.distance_to(l_hit["position"])
+			if h_dist < eye.distance_to(_bot_target_pos) - 0.18:
+				var lcol: Object = l_hit["collider"]
+				var lsurf: CleanableSurface = ((lcol as Node).get_parent() as CleanableSurface) if (lcol is Node and (lcol as Node).get_parent() is CleanableSurface) else null
+				if lsurf == null or _get_object_cluster_id(lsurf) != active_cid:
+					los_clear = false
+	var stream_obstructed := wand_blocked_foreign or (not los_clear)
+	if stream_obstructed:
+		_bot_blocked_t += delta
+		_bot_spray_hold_t = 0.0
+		if _bot_blocked_t > 0.30 and not is_huge_surface and not _bot_orbit_moving and _bot_target != null:
+			_bot_blocked_t = 0.0
+			_plan_next_ring_view(_bot_target)
+	else:
+		_bot_blocked_t = 0.0
+
+	var locked_on: bool = (_bot_facing_dirty and not stream_obstructed and not _bot_orbit_moving and aim_dot >= 0.90 and dist <= max_r + 0.5 and _bot_target != null and not _bot_target.is_completed)
 	if locked_on:
 		_bot_spray_hold_t = 0.70
 	else:
 		_bot_spray_hold_t = maxf(0.0, _bot_spray_hold_t - delta)
-	var should_spray: bool = (not _bot_orbit_moving and aim_dot >= 0.82 and dist <= max_r + 0.7 and _bot_spray_hold_t > 0.0)
+	var should_spray: bool = (not stream_obstructed and not _bot_orbit_moving and aim_dot >= 0.82 and dist <= max_r + 0.7 and _bot_spray_hold_t > 0.0)
 	if should_spray != _is_spraying:
 		set_spraying(should_spray)
 	if _is_spraying:
@@ -1816,6 +1926,75 @@ func _is_category_skipped(s: CleanableSurface) -> bool:
 		return false
 	var gs = get_node("/root/GameState")
 	return gs.bot_skipped_categories.has(_infer_category_tag(s))
+
+
+func _check_wand_clearance(space: PhysicsDirectSpaceState3D, eye_origin: Vector3, tip_world: Vector3) -> Dictionary:
+	## Checks both the camera->nozzle-tip shaft ray (hit_from_inside=true) AND a small sphere at the tip
+	## so the lance retracts cleanly instead of clipping inside walls/props or firing through meshes.
+	var to_tip := tip_world - eye_origin
+	var tip_dist := to_tip.length()
+	var blocked := false
+	var tip_inside := false
+	var pullback := 0.0
+	var hit_surf: CleanableSurface = null
+	if tip_dist > 0.05:
+		var rq := PhysicsRayQueryParameters3D.create(eye_origin, tip_world)
+		rq.collision_mask = 1
+		rq.hit_from_inside = true
+		rq.exclude = [get_rid()]
+		var rhit := space.intersect_ray(rq)
+		if not rhit.is_empty():
+			var hd := eye_origin.distance_to(rhit["position"])
+			if hd < tip_dist - 0.03:
+				blocked = true
+				pullback = clampf((tip_dist - hd) + 0.08, 0.0, 0.44)
+				var rcol: Object = rhit["collider"]
+				if rcol is Node and (rcol as Node).get_parent() is CleanableSurface:
+					hit_surf = (rcol as Node).get_parent() as CleanableSurface
+	if _wand_probe_sphere == null:
+		_wand_probe_sphere = SphereShape3D.new()
+		_wand_probe_sphere.radius = 0.055
+	var sq := PhysicsShapeQueryParameters3D.new()
+	sq.shape = _wand_probe_sphere
+	sq.transform = Transform3D(Basis.IDENTITY, tip_world)
+	sq.collision_mask = 1
+	sq.exclude = [get_rid()]
+	var overlaps := space.intersect_shape(sq, 1)
+	if not overlaps.is_empty():
+		blocked = true
+		tip_inside = true
+		pullback = maxf(pullback, 0.28)
+		if hit_surf == null:
+			var scol: Object = overlaps[0]["collider"]
+			if scol is Node and (scol as Node).get_parent() is CleanableSurface:
+				hit_surf = (scol as Node).get_parent() as CleanableSurface
+	return {"blocked": blocked, "tip_inside": tip_inside, "pullback": pullback, "surface": hit_surf}
+
+
+func _has_remaining_cluster_parts(cid: int) -> bool:
+	if cid == -1 or get_tree() == null:
+		return false
+	for node in get_tree().get_nodes_in_group("cleanable"):
+		if not (node is CleanableSurface):
+			continue
+		var s := node as CleanableSurface
+		if s.is_completed or _bot_skip.has(s.get_instance_id()) or s.bot_role == CleanableSurface.BotRole.DECOR_ONLY:
+			continue
+		if _is_category_skipped(s):
+			continue
+		if _get_object_cluster_id(s) == cid:
+			return true
+	return false
+
+
+func _get_object_cluster_label(s: CleanableSurface) -> String:
+	var n: Node = s
+	var scene_root := get_tree().current_scene if get_tree() != null else null
+	while n != null and n != scene_root:
+		if n is CleanablePrefab:
+			return (n as CleanablePrefab).prefab_id.replace("_", " ").capitalize()
+		n = n.get_parent()
+	return s.surface_title
 
 
 func _get_object_cluster_id(s: CleanableSurface) -> int:

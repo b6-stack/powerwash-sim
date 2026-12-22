@@ -27,6 +27,7 @@ enum OrderMode {
 @export_range(0.0, 1.0, 0.05) var tie_break_randomness: float = 0.08
 @export_range(0.0, 0.5, 0.05) var direction_flip_chance: float = 0.15
 @export_range(0.0, 1.0, 0.05) var finish_prop_strictness: float = 0.8
+@export_range(0.0, 3.0, 0.1) var admire_object_sec: float = 1.0 ## Seconds the bot pauses to admire a completed object before moving on.
 @export var default_priority_order: PackedStringArray = PackedStringArray()
 
 

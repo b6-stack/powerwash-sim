@@ -18,4 +18,5 @@ order_mode = 1
 tie_break_randomness = 0.05
 direction_flip_chance = 0.1
 finish_prop_strictness = 1.0
+admire_object_sec = 1.6
 default_priority_order = PackedStringArray("glass", "trim", "fixtures", "furniture", "pools", "gutters", "walls", "floors")
