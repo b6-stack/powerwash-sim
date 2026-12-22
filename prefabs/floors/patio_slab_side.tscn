@@ -23,6 +23,6 @@ grime_accent = Color(0.15, 0.2, 0.11, 1)
 uv_scale = 1.8
 surface_style = 1
 mesh_shape = 0
-box_size = Vector3(6, 0, 4)
+box_size = Vector3(0, 0, 0)
 bot_role = 1
 category_tags = PackedStringArray("floors")

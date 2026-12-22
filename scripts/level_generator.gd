@@ -575,6 +575,7 @@ func _spawn_tiled_floor(base_title: String, center_z: float, fw: float, fd: floa
 		if surf != null:
 			var pm := PlaneMesh.new()
 			pm.size = sr.size
+			surf.box_size = Vector3.ZERO
 			surf.mesh = pm
 			surf.surface_title = "%s %s %d" % [base_title, kind, idx]
 			surf.clean_color = clean_col
