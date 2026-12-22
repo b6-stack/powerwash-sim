@@ -74,6 +74,8 @@ var _bot_stuck_t: float = 0.0
 var _bot_strafe_t: float = 0.0
 var _bot_strafe_dir: float = 1.0
 var _bot_last_pos: Vector3 = Vector3.ZERO
+var _bot_progress_anchor: Vector3 = Vector3.ZERO
+var _bot_progress_t: float = 0.0
 var _bot_stall_t: float = 0.0
 var _bot_last_ratio: float = 0.0
 var _bot_skip: Dictionary = {} # instance_id -> remaining cooldown seconds
@@ -1682,10 +1684,32 @@ func _step_bot(delta: float) -> void:
 
 	if move_vec.length_squared() > 0.08:
 		_bot_last_move_dir = Vector3(move_vec.x, 0.0, move_vec.z).normalized()
-		if global_position.distance_squared_to(_bot_last_pos) < 0.00025:
+		# Check if pushing headlong into a vertical prop/wall collider (not the floor!)
+		var head_on_wall := false
+		for ci in range(get_slide_collision_count()):
+			var col := get_slide_collision(ci)
+			var cn := col.get_normal()
+			if absf(cn.y) < 0.45 and _bot_last_move_dir.dot(Vector3(-cn.x, 0.0, -cn.z)) > 0.55:
+				head_on_wall = true
+				break
+		# Windowed net-displacement stuck detector (catches sliding/jittering against walls & loungers!)
+		_bot_progress_t += delta * (2.0 if head_on_wall else 1.0)
+		if _bot_progress_t >= 0.85:
+			var net_xz := Vector2(global_position.x - _bot_progress_anchor.x, global_position.z - _bot_progress_anchor.z).length()
+			_bot_progress_anchor = global_position
+			_bot_progress_t = 0.0
+			if net_xz < 0.45:
+				if (not is_flat_floor) and (not _bot_orbit_moving) and _bot_facing_dirty and horiz <= 4.2:
+					_bot_strafe_t = 0.0
+				else:
+					if not is_huge_surface and _bot_orbit_moving:
+						_bot_ring_path.clear()
+						_bot_orbit_moving = false
+						_bot_transit_t = 0.0
+					_begin_nav_escape()
+		elif global_position.distance_squared_to(_bot_last_pos) < 0.00025:
 			_bot_stuck_t += delta
-			if _bot_stuck_t > (0.55 if is_flat_floor else 0.70):
-				# If already in range & seeing dirt on a 3D prop, hold still instead of twitching against neighbors!
+			if _bot_stuck_t > 0.55:
 				if (not is_flat_floor) and (not _bot_orbit_moving) and _bot_facing_dirty and horiz <= 4.2:
 					_bot_stuck_t = 0.0
 					_bot_strafe_t = 0.0
@@ -1694,12 +1718,14 @@ func _step_bot(delta: float) -> void:
 						_bot_ring_path.clear()
 						_bot_orbit_moving = false
 						_bot_transit_t = 0.0
-					# Commit to a full 8-ray open-space escape OUT of V-pockets (e.g. lounger + pool)
-					# before allowing the NavMesh to plot a fresh path around the obstacle!
 					_begin_nav_escape()
 					_bot_stuck_t = 0.0
 		else:
 			_bot_stuck_t = 0.0
+	else:
+		_bot_progress_anchor = global_position
+		_bot_progress_t = 0.0
+		_bot_stuck_t = 0.0
 	_bot_last_pos = global_position
 
 	_update_aim_and_fx(delta)

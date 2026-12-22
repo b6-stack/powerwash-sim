@@ -34,9 +34,29 @@ static func bake_level_navmesh(scene_root: Node3D, exclude_water: bool = true) -
 
 
 static func _gather_geometry(node: Node, src: NavigationMeshSourceGeometryData3D, exclude_water: bool) -> void:
-	# Skip player, HUD, particles, and explicitly excluded non-walkable nodes (water, shrubs, etc.)
+	# Skip player, HUD, particles, and explicitly excluded non-walkable nodes (shrubs, foliage, etc.)
 	if node is CharacterBody3D or node is CanvasLayer or node is CPUParticles3D:
 		return
+	# CleanablePrefab props marked exclude_from_navmesh=true (loungers, benches, cafe sets, chairs,
+	# planters, bins, barricades, jacuzzis, pools): carve an EXACT non-walkable hole for their rotated
+	# footprint so Recast NEVER bakes a "walkable island" on top of a lounger backrest or table seat!
+	if node is CleanablePrefab:
+		var pf := node as CleanablePrefab
+		if pf.exclude_from_navmesh and pf.default_bot_role != CleanableSurface.BotRole.FLOOR:
+			if pf.prefab_id in ["wall_bay", "corner_post", "roof_eave"]:
+				pass # Tall walls/eaves bake cleanly via their StaticBody3D colliders below
+			else:
+				var fp := pf.get_footprint_world_rect()
+				if fp.size.x > 0.15 and fp.size.y > 0.15:
+					var pad := 0.28 # Wide clearance beyond 0.35m player capsule so paths never brush prop corners!
+					var verts := PackedVector3Array([
+						Vector3(fp.position.x - pad, 0.0, fp.position.y - pad),
+						Vector3(fp.end.x + pad, 0.0, fp.position.y - pad),
+						Vector3(fp.end.x + pad, 0.0, fp.end.y + pad),
+						Vector3(fp.position.x - pad, 0.0, fp.end.y + pad),
+					])
+					src.add_projected_obstruction(verts, -0.3, 2.4, true)
+					return
 	var nl := node.name.to_lower()
 	# Carve pools/jacuzzis as exact projected holes so the NavMesh routes cleanly around water
 	# (never bakes a walkable floor underneath OR on top of PoolWater!).
