@@ -21,6 +21,10 @@ var _time_opt: OptionButton
 var _seed_edit: LineEdit
 var _free_play_chk: CheckBox
 var _bot_chk: CheckBox
+var _bot_profile_lbl: Label
+var _bot_profile_box: VBoxContainer
+var _bot_profile_opt: OptionButton
+var _bot_profile_desc: Label
 
 # Option controls
 var _vol_slider: HSlider
@@ -368,6 +372,50 @@ func _build_procedural_tab() -> void:
 	_bot_chk.add_theme_font_size_override("font_size", 15)
 	form.add_child(_bot_chk)
 
+	# Revealed cleanly only when Auto-Clean Bot is checked
+	var gs_bp = get_node("/root/GameState")
+	var profs: Array[BotProfile] = gs_bp.get_bot_profiles()
+	_bot_profile_lbl = _mk_label("Bot Personality:")
+	_bot_profile_lbl.visible = false
+	form.add_child(_bot_profile_lbl)
+
+	_bot_profile_box = VBoxContainer.new()
+	_bot_profile_box.add_theme_constant_override("separation", 4)
+	_bot_profile_box.visible = false
+	_bot_profile_opt = OptionButton.new()
+	_bot_profile_opt.custom_minimum_size = Vector2(300, 42)
+	var sel_idx := 0
+	for pi in range(profs.size()):
+		_bot_profile_opt.add_item(profs[pi].display_name)
+		if profs[pi].id == gs_bp.bot_profile_id:
+			sel_idx = pi
+	_bot_profile_opt.selected = sel_idx
+	_bot_profile_box.add_child(_bot_profile_opt)
+
+	_bot_profile_desc = Label.new()
+	_bot_profile_desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_bot_profile_desc.custom_minimum_size = Vector2(360, 0)
+	_bot_profile_desc.add_theme_font_size_override("font_size", 13)
+	_bot_profile_desc.add_theme_color_override("font_color", Color(0.68, 0.82, 0.94))
+	_bot_profile_box.add_child(_bot_profile_desc)
+	form.add_child(_bot_profile_box)
+
+	var _update_profile_desc := func(idx: int):
+		if idx >= 0 and idx < profs.size():
+			var p: BotProfile = profs[idx]
+			var adm_txt := ("Admire: %.1fs" % p.admire_object_sec) if p.admire_object_sec >= 0.05 else "No admire pause"
+			_bot_profile_desc.text = "%s  (%s)" % [p.description, adm_txt]
+	_update_profile_desc.call(sel_idx)
+	_bot_profile_opt.item_selected.connect(func(idx: int):
+		if idx >= 0 and idx < profs.size():
+			gs_bp.set_bot_profile(profs[idx].id, true)
+			_update_profile_desc.call(idx)
+	)
+	_bot_chk.toggled.connect(func(on: bool):
+		_bot_profile_lbl.visible = on
+		_bot_profile_box.visible = on
+	)
+
 	var gen_btn := Button.new()
 	gen_btn.text = "Generate & Start Job"
 	gen_btn.custom_minimum_size = Vector2(320, 56)
@@ -626,6 +674,11 @@ func _on_generate_pressed() -> void:
 	var seed_val := seed_txt.to_int() if seed_txt.is_valid_int() and seed_txt.to_int() > 0 else randi_range(100000, 999999)
 	_seed_edit.text = str(seed_val)
 	var gs = get_node("/root/GameState")
+	if _bot_chk and _bot_chk.button_pressed and _bot_profile_opt:
+		var profs: Array[BotProfile] = gs.get_bot_profiles()
+		var pi := _bot_profile_opt.selected
+		if pi >= 0 and pi < profs.size():
+			gs.set_bot_profile(profs[pi].id, true)
 	gs.start_procedural_level(
 		themes[_theme_opt.selected],
 		densities[_density_opt.selected],
