@@ -976,7 +976,7 @@ func _build_procedural_backyard(player_node: Node3D) -> void:
 	_add_part(self, "Glass Door R", Vector3(2.05, 1.18, -2.93), Vector3(1.15, 2.3, 0.02), GLASS_CLEAN, 0, 1, 96, 0.0, 4, 0.02, [], [], true)
 	_spawn_downspout(self, -6.5, -2.75, 3.2)
 	_spawn_downspout(self, 6.5, -2.75, 3.2)
-	_spawn_drain_strip(self, Vector3(0, 0.025, -2.22), 5.6, 4, false)
+	_spawn_drain_strip(self, Vector3(0, 0.025, south_z - 1.15), 6.0, 4, false)
 
 	var hi := Node3D.new()
 	hi.name = "HouseInterior"
