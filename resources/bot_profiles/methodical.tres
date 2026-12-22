@@ -19,4 +19,5 @@ tie_break_randomness = 0.0
 direction_flip_chance = 0.0
 finish_prop_strictness = 1.0
 admire_object_sec = 1.1
+wall_sweep_style = 0
 default_priority_order = PackedStringArray("gutters", "walls", "glass", "trim", "furniture", "fixtures", "pools", "floors")

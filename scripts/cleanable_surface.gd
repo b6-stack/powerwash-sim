@@ -120,6 +120,9 @@ var _cached_bounds_info: Dictionary = {}
 var _bounds_cached: bool = false
 var _floor_sweep_locked: bool = false
 var _floor_sweep_high_z: bool = true
+var _wall_sweep_locked: bool = false
+var _wall_sweep_vertical: bool = false
+var _wall_sweep_from_high: bool = false
 
 
 func set_vision_mode(mode: int) -> void:
@@ -526,6 +529,11 @@ func bake_reachability(use_physics_probe: bool = true) -> Dictionary:
 	var pb_xmax := float(pb.get("x_max", 0.0))
 	var pb_zmin := float(pb.get("z_min", 0.0))
 	var pb_zmax := float(pb.get("z_max", 0.0))
+	# North perimeter corner posts (CornerPostNW/NE) sit at the wall intersection z=-3.0 (outside the
+	# interior room); clamp pb_zmin to the yard facade line so out-of-bounds faces auto-exclude cleanly
+	# just like CornerPostW/E (fixes backyard 99% completion!).
+	if has_pb and get_parent() != null and get_parent().name.begins_with("CornerPostN"):
+		pb_zmin = maxf(pb_zmin, -2.80)
 
 	var g_basis := global_transform.basis
 	var skipped_faces := 0
@@ -1025,6 +1033,14 @@ func get_dirty_point_from_view(prefer_pos: Vector3, check_los: bool = false, ign
 	var binfo := get_world_bounds_info()
 	var sz: Vector3 = binfo["size"]
 	var is_flat_horiz := (sz.y <= 0.25 and maxf(sz.x, sz.z) >= 1.0)
+	var is_long_wall := (not is_flat_horiz) and (bot_role == BotRole.WALL or bot_role == BotRole.THIN_HORIZ_STRIP or maxf(sz.x, sz.z) >= 2.4)
+	# Fixed horizontal axis along a fence/wall (NEVER rotates when the bot crosses the midpoint!)
+	var wall_right := g_basis.x if sz.x >= sz.z else g_basis.z
+	wall_right.y = 0.0
+	wall_right = wall_right.normalized() if wall_right.length_squared() > 0.01 else Vector3.RIGHT
+	if is_long_wall and not _wall_sweep_locked:
+		_wall_sweep_locked = true
+		_wall_sweep_from_high = ((prefer_pos - global_position).dot(wall_right) >= 0.0)
 
 	var to_obj := (global_position - prefer_pos)
 	var cam_fwd := Vector3(to_obj.x, 0.0, to_obj.z)
@@ -1178,12 +1194,27 @@ func get_dirty_point_from_view(prefer_pos: Vector3, check_los: bool = false, ign
 						# Floor/carpet lawn-mower order: clean world-Z strips, alternating -X/+X!
 						row_band = floorf(wp.z / 0.85)
 						horiz_key = wp.x
+						if posmod(int(absf(row_band)), 2) == 1:
+							horiz_key = -horiz_key
+					elif is_long_wall:
+						# Fence/wall end-to-end sweep (locked once per wall — starts at nearest end, marches to far end!):
+						var along := (wp - global_position).dot(wall_right)
+						if _wall_sweep_from_high:
+							along = -along
+						if _wall_sweep_vertical:
+							# Vertical columns: clean top->bottom, step 0.75m along fence, bottom->top!
+							row_band = floorf(along / 0.75)
+							horiz_key = -wp.y if (posmod(int(absf(row_band)), 2) == 0) else wp.y
+						else:
+							# Window-wiper: horizontal top-to-bottom bands alternating near->far / far->near!
+							row_band = -floorf(wp.y / 0.65)
+							horiz_key = along if (posmod(int(absf(row_band)), 2) == 0) else -along
 					else:
-						# Wall/prop lawn-mower order: top-to-bottom in 0.45m bands, alternating L->R / R->L!
+						# 3D prop order: top-to-bottom in 0.45m bands, alternating L->R / R->L!
 						row_band = -floorf(wp.y / 0.45)
 						horiz_key = (wp - global_position).dot(right_ax)
-					if posmod(int(absf(row_band)), 2) == 1:
-						horiz_key = -horiz_key
+						if posmod(int(absf(row_band)), 2) == 1:
+							horiz_key = -horiz_key
 					var ck := Vector2(row_band, horiz_key)
 					if space != null:
 						facing_cands.append([ck, wp, world_n])

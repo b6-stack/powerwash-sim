@@ -1468,6 +1468,19 @@ func _step_bot(delta: float) -> void:
 							_bot_target._floor_sweep_high_z = (_bot_target.to_local(global_position).z >= 0.0)
 						_bot_target._floor_sweep_locked = true
 					if n_is_wall:
+						var prof_w := _get_bot_profile()
+						var w_sz: Vector3 = nb["size"]
+						var w_ax := _bot_target.global_transform.basis.x if w_sz.x >= w_sz.z else _bot_target.global_transform.basis.z
+						w_ax.y = 0.0
+						w_ax = w_ax.normalized() if w_ax.length_squared() > 0.01 else Vector3.RIGHT
+						_bot_target._wall_sweep_from_high = ((global_position - _bot_target.global_position).dot(w_ax) >= 0.0)
+						if prof_w.wall_sweep_style == BotProfile.WallSweepStyle.VERTICAL_COLUMNS:
+							_bot_target._wall_sweep_vertical = true
+						elif prof_w.wall_sweep_style == BotProfile.WallSweepStyle.WINDOW_WIPER:
+							_bot_target._wall_sweep_vertical = false
+						else:
+							_bot_target._wall_sweep_vertical = (_bot_rng.randf() < 0.5)
+						_bot_target._wall_sweep_locked = true
 						var sw := _bot_target.get_dirty_face_samples(6)
 						if not sw.is_empty():
 							var wn: Vector3 = sw[0]["normal"]

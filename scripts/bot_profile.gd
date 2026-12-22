@@ -12,6 +12,12 @@ enum OrderMode {
 	TOP_DOWN = 3,
 }
 
+enum WallSweepStyle {
+	VERTICAL_COLUMNS = 0, ## Start at nearest end, march vertical columns top<->bottom cleanly to the far end.
+	WINDOW_WIPER = 1,     ## Start at nearest end, sweep horizontal rows top-to-bottom alternating L->R / R->L.
+	MIXED = 2,            ## Picks Vertical Columns or Window Wiper per wall (locked once per wall).
+}
+
 @export var id: String = "pro"
 @export var display_name: String = "The Pro"
 @export_multiline var description: String = "Demo-calibrated workhorse: 40 deg wide sweeps, vertical walls, horizontal floors and trims."
@@ -28,6 +34,7 @@ enum OrderMode {
 @export_range(0.0, 0.5, 0.05) var direction_flip_chance: float = 0.15
 @export_range(0.0, 1.0, 0.05) var finish_prop_strictness: float = 0.8
 @export_range(0.0, 3.0, 0.1) var admire_object_sec: float = 1.0 ## Seconds the bot pauses to admire a completed object before moving on.
+@export_enum("VerticalColumns", "WindowWiper", "Mixed") var wall_sweep_style: int = WallSweepStyle.WINDOW_WIPER
 @export var default_priority_order: PackedStringArray = PackedStringArray()
 
 
