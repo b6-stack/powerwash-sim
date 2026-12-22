@@ -1144,6 +1144,34 @@ func get_dirty_world_point(prefer_pos: Vector3) -> Vector3:
 	return get_dirty_point_from_view(prefer_pos)["pos"]
 
 
+func apply_floor_bleed_world(world_pos: Vector3, world_radius: float, strength: float, mode: int = 0) -> bool:
+	## Seamless cross-seam brush bleed onto adjacent flat floor slabs (mode: 0=spray, 1=foam, 2=mop).
+	## Eliminates razor-sharp straight edges where a spray circle crosses between two floor sectors!
+	if is_completed or _mdt == null or mesh == null or bot_role != BotRole.FLOOR or _tri_count > 4:
+		return false
+	var lp := to_local(world_pos)
+	if absf(lp.y) > 0.12:
+		return false
+	var ab := mesh.get_aabb()
+	var sx := maxf(0.05, ab.size.x)
+	var sz := maxf(0.05, ab.size.z)
+	if lp.x < ab.position.x - world_radius or lp.x > ab.end.x + world_radius:
+		return false
+	if lp.z < ab.position.z - world_radius or lp.z > ab.end.z + world_radius:
+		return false
+	var u := (lp.x - ab.position.x) / sx
+	var v := (lp.z - ab.position.z) / sz
+	var ru := clampf(world_radius / sx, 0.0005, 0.22)
+	var rv := clampf(world_radius / sz, 0.0005, 0.22)
+	if mode == 1:
+		_paint_foam_ellipse(Vector2(u, v), ru, rv)
+	elif mode == 2:
+		_paint_ellipse(Vector2(u, v), ru, rv, strength, true)
+	else:
+		_paint_ellipse(Vector2(u, v), ru, rv, strength, false)
+	return true
+
+
 func apply_spray_world(world_pos: Vector3, world_normal: Vector3, world_radius: float, strength: float) -> void:
 	## Exact per-face Jacobian world-space brush: a 0.2m spray is truly 0.2m x 0.2m circular
 	## on a 27m floor, a 24m x 2.7m wall, a tall pillar, or a chair leg — zero stretching!

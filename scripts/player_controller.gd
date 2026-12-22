@@ -1235,6 +1235,8 @@ func _perform_spray_casts() -> void:
 						apply_str = clampf(maxf(apply_str * 2.2, 0.36 * edge_falloff), 0.0, 1.0)
 						apply_rad *= 1.45
 				surf.apply_spray_world(hit["position"], hit["normal"], apply_rad, apply_str)
+				if surf.bot_role == CleanableSurface.BotRole.FLOOR:
+					_bleed_to_neighbor_floors(surf, hit["position"], apply_rad, apply_str, 0)
 
 
 func _perform_foam_casts() -> void:
@@ -1259,7 +1261,10 @@ func _perform_foam_casts() -> void:
 		if col is Node:
 			var parent := (col as Node).get_parent()
 			if parent is CleanableSurface:
-				(parent as CleanableSurface).apply_soap_foam_world(hit["position"], hit["normal"], foam_rad)
+				var fs := parent as CleanableSurface
+				fs.apply_soap_foam_world(hit["position"], hit["normal"], foam_rad)
+				if fs.bot_role == CleanableSurface.BotRole.FLOOR:
+					_bleed_to_neighbor_floors(fs, hit["position"], foam_rad, 0.0, 1)
 
 
 func _perform_mop_casts() -> void:
@@ -1286,7 +1291,20 @@ func _perform_mop_casts() -> void:
 	if col is Node:
 		var parent := (col as Node).get_parent()
 		if parent is CleanableSurface:
-			(parent as CleanableSurface).apply_mop_world(hit["position"], hit["normal"], mop_rad, mop_str)
+			var ms := parent as CleanableSurface
+			ms.apply_mop_world(hit["position"], hit["normal"], mop_rad, mop_str)
+			if ms.bot_role == CleanableSurface.BotRole.FLOOR:
+				_bleed_to_neighbor_floors(ms, hit["position"], mop_rad, mop_str, 2)
+
+
+func _bleed_to_neighbor_floors(hit_surf: CleanableSurface, world_pos: Vector3, world_rad: float, strength: float, mode: int) -> void:
+	if get_tree() == null:
+		return
+	for node in get_tree().get_nodes_in_group("cleanable"):
+		if node != hit_surf and node is CleanableSurface:
+			var other := node as CleanableSurface
+			if other.bot_role == CleanableSurface.BotRole.FLOOR and not other.is_completed:
+				other.apply_floor_bleed_world(world_pos, world_rad, strength, mode)
 
 
 func _step_bot(delta: float) -> void:
