@@ -1250,14 +1250,15 @@ func _perform_spray_casts() -> void:
 				var apply_str := eff_strength
 				var apply_rad := eff_radius
 				# Wide 40° nozzle bonus on large flat ground, walls, roofs, siding & carpets
-				# (benefits both manual players and the bot without overpowering small 3D props/slats!)
-				if _nozzle_idx == 3:
+				# (skipped on stubborn rust/scale/grate grime so narrow high-pressure jets & Soap Foam matter!)
+				if _nozzle_idx == 3 and surf.grime_toughness < 0.55:
 					var sb_sz: Vector3 = surf.get_world_bounds_info()["size"]
 					var is_broad_flat := _bot_is_floor_surface(surf, sb_sz) or _bot_is_wall_surface(surf, sb_sz) or maxf(sb_sz.x, sb_sz.z) >= 2.0
 					if is_broad_flat:
 						apply_str = clampf(maxf(apply_str * 2.2, 0.36 * edge_falloff), 0.0, 1.0)
 						apply_rad *= 1.45
-				surf.apply_spray_world(hit["position"], hit["normal"], apply_rad, apply_str)
+				var nozzle_p := 1.0 if _nozzle_idx == 0 else (0.82 if _nozzle_idx == 1 else (0.52 if _nozzle_idx == 2 else 0.22))
+				surf.apply_spray_world(hit["position"], hit["normal"], apply_rad, apply_str, nozzle_p, dist)
 				if surf.bot_role == CleanableSurface.BotRole.FLOOR:
 					_bleed_to_neighbor_floors(surf, hit["position"], apply_rad, apply_str, 0)
 
@@ -1448,6 +1449,7 @@ func _step_bot(delta: float) -> void:
 				var prof_f := _get_bot_profile()
 				var wants_foam := prof_f.foam_preference > 0.05 and (
 					_bot_target.initial_thickness >= lerpf(0.65, 0.15, prof_f.foam_preference)
+					or _bot_target.grime_toughness >= 0.55
 					or (_bot_target.is_glass and _bot_target.get_clean_ratio() < 0.25 + 0.35 * prof_f.foam_preference)
 				)
 				if not _bot_foam_done.has(tid) and wants_foam:
@@ -1600,13 +1602,17 @@ func _step_bot(delta: float) -> void:
 	var prof_n := _get_bot_profile()
 	var is_thin_wall_trim := is_wall_mode and obj_sz.y <= 0.30
 	var is_thin_cyl_leg := (_bot_target.mesh_shape == 2 and maxf(_bot_target.cyl_top_radius, _bot_target.cyl_bottom_radius) <= 0.06)
+	var is_stubborn := (_bot_target.grime_toughness >= 0.55)
 	var pin_thr := maxf(prof_n.nozzle_pinpoint_ratio, 0.96 if is_thin_wall_trim else prof_n.nozzle_pinpoint_ratio)
 	var nar_thr := prof_n.nozzle_narrow_ratio + (0.04 if is_huge_surface else 0.0)
 	var desired_nozzle := 3 # 40° Wide primary workhorse (matches player demo!)
-	if is_flat_floor and maxf(obj_sz.x, obj_sz.z) >= 2.5:
+	if is_flat_floor and maxf(obj_sz.x, obj_sz.z) >= 2.5 and not is_stubborn:
 		# Big flat floors MUST stay on 40° Wide (never randomly drop to 0° pinpoint on stalls or long walks!).
 		# Only tighten slightly to 25°/15° for stubborn final specks above 96%.
 		desired_nozzle = 1 if cur_ratio >= 0.98 else (2 if cur_ratio >= 0.96 else 3)
+	elif is_stubborn:
+		# Stubborn grime (rusty Metal, calcium PoolTile, greasy Grates) needs 15° Narrow or 0° Pinpoint!
+		desired_nozzle = 0 if (_bot_target.grime_toughness >= 0.72 or cur_ratio >= 0.72 or _bot_view_stall_t >= 1.5) else 1
 	elif is_thin_cyl_leg:
 		# Skinny 4-6cm legs/poles (chairs, loungers, racks) need a focused 15° Narrow (or 0° finisher) jet!
 		desired_nozzle = 0 if (cur_ratio >= 0.72 or _bot_view_stall_t >= 1.8) else 1

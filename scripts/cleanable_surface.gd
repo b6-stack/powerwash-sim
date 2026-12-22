@@ -65,7 +65,24 @@ enum BotRole {
 
 @export var completion_threshold: float = 0.94
 @export var initial_thickness: float = 0.0 ## Extra grime thickness (0..1) for tougher sludge levels.
+@export_range(0.0, 1.0) var grime_toughness: float = 0.0 ## 0 = light dust, >=0.55 = stubborn (needs narrow jet + close range or Soap Foam!).
 @export_enum("Auto", "Floor", "Wall", "ThinHorizStrip", "Prop360", "TwoSidedLowTrim", "DecorOnly") var bot_role: int = BotRole.AUTO
+
+const STYLE_TOUGHNESS := {
+	0: 0.05, # Plain
+	1: 0.12, # Tile (easy wide sweep)
+	2: 0.38, # Brick (moderate soot/moss)
+	3: 0.32, # Wood (weathered mildew)
+	4: 0.35, # Stone/Concrete
+	5: 0.68, # Metal (stubborn rust & oil -> narrow jet + close range or Soap Foam!)
+	6: 0.08, # Foliage (loose dust -> Bucket drench specialty!)
+	7: 0.12, # Siding
+	8: 0.80, # Grate (caked grease/rust -> pinpoint/narrow + close or Soap Foam!)
+	9: 0.05, # Soil (loose mud -> Bucket drench specialty!)
+	10: 0.42, # Shingles (roof algae)
+	11: 0.72, # PoolTile (baked calcium scale & algae -> narrow jet + close or Soap Foam!)
+	12: 0.35, # Carpet (deep stains -> Soap Foam shines!)
+}
 @export var category_tags: PackedStringArray = PackedStringArray()
 
 var is_completed: bool = false
@@ -281,6 +298,9 @@ func _cache_triangle_metadata() -> void:
 
 
 func _setup_mask_and_material() -> void:
+	# Auto-assign realistic material grime toughness when not explicitly overridden
+	if not is_glass and grime_toughness <= 0.001 and STYLE_TOUGHNESS.has(surface_style):
+		grime_toughness = float(STYLE_TOUGHNESS[surface_style])
 	# R = clean mask (0 dirty, 1 clean), G = thickened sloshed sludge, B = soap foam, A = wetness (0 dry, 1 wet)
 	_mask_image = Image.create(mask_resolution, mask_resolution, false, Image.FORMAT_RGBA8)
 	var init_g := clampf(initial_thickness, 0.0, 1.0)
@@ -1309,9 +1329,11 @@ func apply_floor_bleed_world(world_pos: Vector3, world_radius: float, strength: 
 	return true
 
 
-func apply_spray_world(world_pos: Vector3, world_normal: Vector3, world_radius: float, strength: float) -> void:
+func apply_spray_world(world_pos: Vector3, world_normal: Vector3, world_radius: float, strength: float, nozzle_pressure: float = 1.0, dist_m: float = 2.0) -> void:
 	## Exact per-face Jacobian world-space brush: a 0.2m spray is truly 0.2m x 0.2m circular
 	## on a 27m floor, a 24m x 2.7m wall, a tall pillar, or a chair leg — zero stretching!
+	## On stubborn grime (grime_toughness >= 0.55), requires narrow high-pressure nozzle + close proximity
+	## unless softened first with Soap Foam!
 	if is_completed or _mdt == null:
 		return
 	var local_pos := to_local(world_pos)
@@ -1324,7 +1346,7 @@ func apply_spray_world(world_pos: Vector3, world_normal: Vector3, world_radius: 
 	var max_ru := 0.65 if (mesh_shape == 2 and max_cyl_r < 0.065) else (0.55 if (mesh_shape == 2 and max_cyl_r < 0.12) else 0.22)
 	var ru := clampf(world_radius / maxf(0.05, float(m["m_per_u"])), 0.0005, max_ru)
 	var rv := clampf(world_radius / maxf(0.05, float(m["m_per_v"])), 0.0005, 0.22)
-	_paint_ellipse(uv, ru, rv, strength)
+	_paint_ellipse(uv, ru, rv, strength, false, nozzle_pressure, dist_m)
 
 
 func apply_spray(world_pos: Vector3, world_normal: Vector3, radius_uv: float, strength: float) -> void:
@@ -1537,7 +1559,7 @@ static func _barycentric(p: Vector3, a: Vector3, b: Vector3, c: Vector3) -> Vect
 	return Vector3(u, v, w)
 
 
-func _paint_ellipse(uv: Vector2, rx_uv: float, ry_uv: float, strength: float, is_mop: bool = false) -> void:
+func _paint_ellipse(uv: Vector2, rx_uv: float, ry_uv: float, strength: float, is_mop: bool = false, nozzle_pressure: float = 1.0, dist_m: float = 2.0) -> void:
 	var cx := int(floorf(uv.x * float(mask_resolution)))
 	var cy := int(floorf(uv.y * float(mask_resolution)))
 	var rx_px := maxf(0.85, rx_uv * float(mask_resolution))
@@ -1584,7 +1606,19 @@ func _paint_ellipse(uv: Vector2, rx_uv: float, ry_uv: float, strength: float, is
 				continue
 
 			var foam_boost := 1.0 + foam * (soap_boost_mult * (1.35 if is_mop else 1.0))
-			var eff_strength := strength * foam_boost
+			# Stubborn grime pressure & proximity gate (Metal rust, PoolTile scale, Grate grease):
+			# Wide/distant streams barely scratch stubborn grime unless softened first with Soap Foam!
+			var tough_mult := 1.0
+			if not is_mop and grime_toughness >= 0.55 and foam < 0.15:
+				var req_p := grime_toughness * 0.85
+				if nozzle_pressure < req_p:
+					tough_mult *= clampf(0.14 + 0.55 * (nozzle_pressure / maxf(0.05, req_p)), 0.14, 0.70)
+				if dist_m > 2.4:
+					tough_mult *= clampf(1.0 - (dist_m - 2.4) * 0.34, 0.18, 1.0)
+			elif foam >= 0.15 and grime_toughness >= 0.35:
+				# Soap Foam softens stubborn grime so any nozzle blasts it right off!
+				foam_boost *= 1.45
+			var eff_strength := strength * foam_boost * tough_mult
 			var new_sludge := sludge
 			var new_clean := cur
 			var new_foam := maxf(0.0, foam - falloff * (0.42 if is_mop else soap_fade_mult))
@@ -1607,11 +1641,21 @@ func _paint_ellipse(uv: Vector2, rx_uv: float, ry_uv: float, strength: float, is
 		_dirty_tex = true
 
 
+func _is_bucket_specialty() -> bool:
+	var tl := surface_title.to_lower()
+	return (
+		surface_style == 6 or surface_style == 9
+		or tl.find("planter") >= 0 or tl.find("pot") >= 0 or tl.find("shrub") >= 0
+		or tl.find("soil") >= 0 or tl.find("bush") >= 0 or tl.find("hedge") >= 0
+	)
+
+
 func _paint_slosh(uv: Vector2, down_uv: Vector2, radius_uv: float, sludge_mult: float = 1.0) -> void:
 	var side_uv := Vector2(-down_uv.y, down_uv.x)
 	var cx := int(uv.x * float(mask_resolution))
 	var cy := int(uv.y * float(mask_resolution))
-	var r_px := maxi(2, int(ceilf(radius_uv * float(mask_resolution))))
+	var is_planter_rinse := _is_bucket_specialty()
+	var r_px := maxi(2, int(ceilf(radius_uv * (1.35 if is_planter_rinse else 1.0) * float(mask_resolution))))
 	var reach_px := int(ceilf(float(r_px) * 2.1))
 
 	var min_x := maxi(0, cx - reach_px)
@@ -1633,6 +1677,22 @@ func _paint_slosh(uv: Vector2, down_uv: Vector2, radius_uv: float, sludge_mult: 
 			var cur := px.r
 			var sludge := px.g
 			var foam := px.b
+
+			# Bucket specialty on Planters, Pots, Soil & Foliage: deep flushing drench with ZERO sludge mess!
+			if is_planter_rinse:
+				var d_rad := sqrt(across * across + along * along * 0.45)
+				if d_rad > 1.15:
+					continue
+				var flush := clampf((1.15 - d_rad) * 0.92, 0.0, 0.95)
+				var nc_p := clampf(cur + flush, 0.0, 1.0)
+				var ns_p := maxf(0.0, sludge - flush)
+				if cur < 0.85 and nc_p >= 0.85:
+					_cleaned_count += 1
+				_mask_image.set_pixel(x, y, Color(nc_p, ns_p, maxf(0.0, foam - 0.2), 1.0))
+				_wet_coords[y * mask_resolution + x] = true
+				_has_wet_pixels = true
+				changed = true
+				continue
 
 			# Streaky drip modulation
 			var drip := 0.72 + 0.28 * sin(float(x) * 0.85 + float(y) * 0.25)
