@@ -72,7 +72,7 @@ func _physics_process(_d: float) -> bool:
 		var props: Array[Dictionary] = []
 		var corridors: Array[Dictionary] = []
 		for pf in prefabs:
-			if pf.prefab_id in ["wall_bay", "corner_post", "roof_eave", "patio_chair"]:
+			if pf.prefab_id in ["wall_bay", "corner_post", "roof_eave", "patio_chair", "patio_slab_middle", "patio_slab_side", "patio_slab_corner"]:
 				continue
 			if pf.get_parent() is CleanablePrefab:
 				continue

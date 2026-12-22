@@ -47,6 +47,7 @@ var _scale: float = 1.6
 var _pool_mode: String = "auto"
 var _part_idx: int = 0
 var _occupied: Array[Rect2] = []
+var _floor_cutouts: Array[Rect2] = []
 
 
 func generate(theme: String, seed_val: int, density: float, dirt_level: float, player_node: Node3D, size_mult: float = 1.6, pool_mode: String = "auto") -> void:
@@ -61,6 +62,7 @@ func generate(theme: String, seed_val: int, density: float, dirt_level: float, p
 	_init_thickness = clampf((_dirt_mult - 1.15) * 0.9, 0.0, 0.45) if _dirt_mult > 1.15 else 0.0
 	_part_idx = 0
 	_occupied.clear()
+	_floor_cutouts.clear()
 
 	# Ground collider
 	var ground := StaticBody3D.new()
@@ -434,6 +436,9 @@ const PREFAB_JACUZZI := preload("res://prefabs/pools/jacuzzi.tscn")
 const PREFAB_WALL_BAY := preload("res://prefabs/structures/wall_bay.tscn")
 const PREFAB_CORNER_POST := preload("res://prefabs/structures/corner_post.tscn")
 const PREFAB_ROOF_EAVE := preload("res://prefabs/structures/roof_eave.tscn")
+const PREFAB_SLAB_MIDDLE := preload("res://prefabs/floors/patio_slab_middle.tscn")
+const PREFAB_SLAB_SIDE := preload("res://prefabs/floors/patio_slab_side.tscn")
+const PREFAB_SLAB_CORNER := preload("res://prefabs/floors/patio_slab_corner.tscn")
 
 func _spawn_inground_pool(parent: Node3D, pos: Vector3) -> void:
 	var p := PREFAB_INGROUND_POOL.instantiate() as Node3D
@@ -442,6 +447,8 @@ func _spawn_inground_pool(parent: Node3D, pos: Vector3) -> void:
 	parent.add_child(p)
 	# Reserve full pool deck AND south patio lounger strip so nothing spawns inches from loungers!
 	_reserve_rect(pos.x - 4.5, pos.z - 3.3, pos.x + 4.5, pos.z + 5.7)
+	# Register exact outer deck rect (8.4x6.2) so adjoining floor prefabs butt flush around the pool!
+	_floor_cutouts.append(Rect2(pos.x - 4.2, pos.z - 3.1, 8.4, 6.2))
 
 	# Stainless steel pool ladder (mounted cleanly at east pool edge) & poolside loungers facing the pool!
 	var pw := 6.2
@@ -465,6 +472,8 @@ func _spawn_aboveground_pool(parent: Node3D, pos: Vector3) -> void:
 	p.position = pos
 	parent.add_child(p)
 	_reserve(pos.x, pos.z, 3.0, 3.0)
+	# Inscribed cutout safely inside r=2.25m circular pool wall -> zero buried dirt & zero corner void!
+	_floor_cutouts.append(Rect2(pos.x - 1.55, pos.z - 1.55, 3.10, 3.10))
 
 	# Elevated round cedar-clad pool wall with steel hoop bands & coping rim
 	_add_part(p, "Pool Wall Timber", Vector3(0, 0.62, 0), Vector3.ZERO, WOOD, 3, 2, 96, 0.0, 4, 0.02, [2.25, 2.25, 1.22, 20])
@@ -489,37 +498,96 @@ func _spawn_jacuzzi(parent: Node3D, pos: Vector3) -> void:
 	j.position = pos
 	parent.add_child(j)
 	_reserve(pos.x, pos.z, 2.1, 2.1)
+	# Exact SpaBase rect (2.36x2.36) so patio slabs butt flush around the jacuzzi skirt!
+	_floor_cutouts.append(Rect2(pos.x - 1.18, pos.z - 1.18, 2.36, 2.36))
 
 
 # ─── Theme 1: Office Courtyard Plaza ──────────────────────────────────────────
 
+func _subtract_rect(r: Rect2, cut: Rect2) -> Array[Rect2]:
+	## Splits rectangle `r` around `cut` into up to 4 flush, non-overlapping adjoining slabs.
+	if not r.intersects(cut):
+		return [r]
+	var inter := r.intersection(cut)
+	if inter.size.x <= 0.01 or inter.size.y <= 0.01:
+		return [r]
+	var out: Array[Rect2] = []
+	# North band (full width)
+	if inter.position.y > r.position.y + 0.25:
+		out.append(Rect2(r.position.x, r.position.y, r.size.x, inter.position.y - r.position.y))
+	# South band (full width)
+	if r.end.y > inter.end.y + 0.25:
+		out.append(Rect2(r.position.x, inter.end.y, r.size.x, r.end.y - inter.end.y))
+	# West band (between north/south cut edges)
+	if inter.position.x > r.position.x + 0.25:
+		out.append(Rect2(r.position.x, inter.position.y, inter.position.x - r.position.x, inter.size.y))
+	# East band (between north/south cut edges)
+	if r.end.x > inter.end.x + 0.25:
+		out.append(Rect2(inter.end.x, inter.position.y, r.end.x - inter.end.x, inter.size.y))
+	return out
+
+
 func _spawn_tiled_floor(base_title: String, center_z: float, fw: float, fd: float, clean_col: Color, style: int, uv_scale: float) -> void:
-	## Splits large flat ground areas into flush, bite-sized cleanable slabs (~8m each)
-	## so mask resolution stays razor-sharp, sections chime off cleanly one-by-one,
-	## and the bot never ping-pongs 24m across a single giant plane!
+	## Splits ground into modular CleanablePrefab slabs (middle / side / corner),
+	## carving exact flush cutouts for every pool/jacuzzi so ZERO floor pixels are ever buried!
 	var cols := clampi(int(round(fw / 8.0)), 2, 4)
 	var rows := clampi(int(round(fd / 8.0)), 2, 4)
 	var tw := fw / float(cols)
 	var td := fd / float(rows)
 	var z0 := center_z - fd * 0.5
 	var x0 := -fw * 0.5
+	var slabs: Array[Rect2] = []
 	for r in range(rows):
 		for c in range(cols):
+			var cur_list: Array[Rect2] = [Rect2(x0 + float(c) * tw, z0 + float(r) * td, tw, td)]
+			for cut in _floor_cutouts:
+				var next_list: Array[Rect2] = []
+				for cr in cur_list:
+					next_list.append_array(_subtract_rect(cr, cut))
+				cur_list = next_list
+			slabs.append_array(cur_list)
+
+	var idx := 0
+	for sr in slabs:
+		idx += 1
+		var touches_x := false
+		var touches_z := false
+		for cut in _floor_cutouts:
+			var exp_c := cut.grow(0.08)
+			if sr.intersects(exp_c):
+				var iv := sr.intersection(exp_c)
+				if iv.size.y >= 0.20:
+					touches_x = true
+				if iv.size.x >= 0.20:
+					touches_z = true
+		var is_corner := (touches_x and touches_z) or (
+			(absf(sr.position.x - x0) < 0.08 or absf(sr.end.x - (x0 + fw)) < 0.08)
+			and (absf(sr.position.y - z0) < 0.08 or absf(sr.end.y - (z0 + fd)) < 0.08)
+		)
+		var is_side := (not is_corner) and (touches_x or touches_z)
+		var pf_scene: PackedScene = PREFAB_SLAB_CORNER if is_corner else (PREFAB_SLAB_SIDE if is_side else PREFAB_SLAB_MIDDLE)
+		var kind := "Corner" if is_corner else ("Side" if is_side else "Tile")
+		var pf := pf_scene.instantiate() as CleanablePrefab
+		pf.position = Vector3(sr.position.x + sr.size.x * 0.5, 0.0, sr.position.y + sr.size.y * 0.5)
+		pf.footprint_size = sr.size
+		pf.name = "%s_%s_%d" % [base_title.replace(" ", ""), kind, idx]
+		var surf := pf.get_node_or_null("Slab") as CleanableSurface
+		if surf != null:
 			var pm := PlaneMesh.new()
-			pm.size = Vector2(tw, td)
-			var pos := Vector3(x0 + (float(c) + 0.5) * tw, 0.0, z0 + (float(r) + 0.5) * td)
-			var tile_name := "%s %d-%d" % [base_title, r + 1, c + 1]
-			var node := _add_part(self, tile_name, pos, Vector3.ZERO, clean_col, style, 0, 96, 0.0, 4, 0.02, [], [], false, Vector3.ZERO, uv_scale, pm)
-			node.set("bot_role", CleanableSurface.BotRole.FLOOR)
-			node.set("category_tags", PackedStringArray(["floors"]))
-			node.add_to_group("nav_walkable")
+			pm.size = sr.size
+			surf.mesh = pm
+			surf.surface_title = "%s %s %d" % [base_title, kind, idx]
+			surf.clean_color = clean_col
+			surf.surface_style = style
+			surf.uv_scale = uv_scale
+			surf.initial_thickness = _init_thickness
+		add_child(pf)
 
 
 func _build_office_courtyard(player_node: Node3D) -> void:
 	var fw := 15.0 * _scale
 	var fd := 13.0 * _scale
 	var center_z := -4.0 + fd * 0.5
-	_spawn_tiled_floor("Plaza Tile", center_z, fw, fd, Color(0.76, 0.78, 0.80), 1, 1.5)
 
 	# Modern concrete + glass office facade at z = -4.0
 	var fz := -4.0
@@ -622,6 +690,8 @@ func _build_office_courtyard(player_node: Node3D) -> void:
 		_spawn_aboveground_pool(self, Vector3(minf(hw - 3.6, 5.2), 0, minf(south_z - 4.0, 6.8)))
 	elif _pool_mode == "jacuzzi":
 		_spawn_jacuzzi(self, Vector3(minf(hw - 3.0, 4.8), 0, minf(south_z - 3.2, 6.4)))
+
+	_spawn_tiled_floor("Plaza", center_z, fw, fd, Color(0.76, 0.78, 0.80), 1, 1.5)
 
 	# Procedural Cafe Sets with generous walkway clearance (>= 0.85m gap between furniture sets!)
 	var num_cafes := maxi(2, int(round(3.0 * _density * _scale * 0.75)))
@@ -873,7 +943,6 @@ func _build_procedural_backyard(player_node: Node3D) -> void:
 	var hw := fw * 0.5
 	var south_z := -3.0 + fd
 	var center_z := -3.0 + fd * 0.5
-	_spawn_tiled_floor("Estate Tile", center_z, fw, fd, Color(0.80, 0.76, 0.70), 1, 1.8)
 
 	var siding := Color(0.76, 0.84, 0.88).lerp(Color(0.88, 0.84, 0.74), _rng.randf())
 	_add_part(self, "House Wall L", Vector3(-4.7, 1.65, -3.0), Vector3(4.6, 3.3, 0.30), siding, 7, 1, 80)
@@ -946,6 +1015,8 @@ func _build_procedural_backyard(player_node: Node3D) -> void:
 		focal = Vector3(-1.4, 0, minf(center_z - 0.5, 4.2))
 		_spawn_inground_pool(self, focal)
 		_spawn_jacuzzi(self, Vector3(minf(hw - 3.2, 6.2), 0, 1.8))
+
+	_spawn_tiled_floor("Estate", center_z, fw, fd, Color(0.80, 0.76, 0.70), 1, 1.8)
 
 	_spawn_urn_planter(self, Vector3(-3.6, 0, -1.6))
 	_spawn_urn_planter(self, Vector3(3.6, 0, -1.6))

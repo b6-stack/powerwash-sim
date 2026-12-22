@@ -1,0 +1,28 @@
+[gd_scene load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://scripts/cleanable_prefab.gd" id="1_prefab"]
+[ext_resource type="Script" path="res://scripts/cleanable_surface.gd" id="2_surf"]
+
+[node name="PatioSlabCorner" type="Node3D"]
+script = ExtResource("1_prefab")
+prefab_id = "patio_slab_corner"
+footprint_size = Vector2(4.0, 4.0)
+clearance_margin = 0.0
+walkway_clearance = 0.0
+default_bot_role = 1
+category_tags = PackedStringArray("floors")
+exclude_from_navmesh = false
+
+[node name="Slab" type="MeshInstance3D" parent="."]
+script = ExtResource("2_surf")
+surface_title = "Patio Corner"
+mask_resolution = 96
+clean_color = Color(0.8, 0.76, 0.7, 1)
+dirt_color = Color(0.26, 0.21, 0.15, 1)
+grime_accent = Color(0.15, 0.2, 0.11, 1)
+uv_scale = 1.8
+surface_style = 1
+mesh_shape = 0
+box_size = Vector3(4, 0, 4)
+bot_role = 1
+category_tags = PackedStringArray("floors")

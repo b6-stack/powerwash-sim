@@ -44,7 +44,7 @@ func _physics_process(_d: float) -> bool:
 	if _frames == 8:
 		_bot = _level.find_child("Player", true, false) as PlayerController
 		for n in get_nodes_in_group("cleanable"):
-			if n is CleanableSurface and (n as CleanableSurface).surface_title.begins_with("Plaza Tile"):
+			if n is CleanableSurface and (n as CleanableSurface).surface_title.begins_with("Plaza "):
 				_floor = n as CleanableSurface
 				break
 		if _bot == null or _floor == null:
