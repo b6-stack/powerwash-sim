@@ -337,6 +337,39 @@ static var _cached_bounds_root_id: int = 0
 static var _cached_bounds_val: Dictionary = {"valid": false}
 
 
+func _is_floor_point_buried(space: PhysicsDirectSpaceState3D, wp: Vector3, exclude_rids: Array[RID]) -> bool:
+	## Detects floor points buried inside hollow ConcavePolygonShape3D walls & solid prop bases
+	## by probing downward from y=3.8m -> y=0.02m (top faces catch hollow trimesh shells!),
+	## while stepping cleanly past open overhead eaves/canopies/awnings/gutters.
+	var cur_y := 3.80
+	for _i in range(3):
+		var dq := PhysicsRayQueryParameters3D.create(Vector3(wp.x, wp.y + cur_y, wp.z), Vector3(wp.x, wp.y + 0.02, wp.z))
+		dq.collision_mask = 1
+		dq.hit_back_faces = true
+		dq.hit_from_inside = true
+		dq.exclude = exclude_rids
+		var h := space.intersect_ray(dq)
+		if h.is_empty():
+			return false
+		var hcol: Object = h["collider"]
+		var hpos: Vector3 = h["position"]
+		if hcol is Node and (hcol as Node).get_parent() is CleanableSurface:
+			var hs := (hcol as Node).get_parent() as CleanableSurface
+			var htl := hs.surface_title.to_lower()
+			var is_overhang := (
+				htl.find("roof") >= 0 or htl.find("eave") >= 0 or htl.find("fascia") >= 0
+				or htl.find("soffit") >= 0 or htl.find("canopy") >= 0 or htl.find("awning") >= 0
+				or htl.find("gutter") >= 0 or htl.find("header") >= 0 or htl.find("lintel") >= 0
+			)
+			if is_overhang:
+				cur_y = (hpos.y - wp.y) - 0.06
+				if cur_y <= 0.05:
+					return false
+				continue
+		return true
+	return false
+
+
 func _get_playable_bounds() -> Dictionary:
 	## Extracts the inner walkable X/Z rectangle from BoundaryWalls (main.tscn)
 	## or InvisibleBounds (procedural levels) once per level so BOTH players and
@@ -396,6 +429,22 @@ func _get_playable_bounds() -> Dictionary:
 	if x_max > x_min + 1.0 and z_max > z_min + 1.0:
 		_cached_bounds_val = {"valid": true, "x_min": x_min, "x_max": x_max, "z_min": z_min, "z_max": z_max}
 	return _cached_bounds_val
+
+
+func _is_exterior_facade_wall() -> bool:
+	var tl := surface_title.to_lower()
+	return (
+		tl.begins_with("house wall")
+		or tl.begins_with("house wing")
+		or tl.begins_with("house header")
+		or tl.begins_with("office column")
+		or tl.begins_with("office wing wall")
+		or tl.begins_with("office header")
+		or tl.begins_with("store wainscot")
+		or tl.begins_with("store pier")
+		or tl.begins_with("store wing")
+		or tl.begins_with("store header")
+	)
 
 
 func bake_reachability(use_physics_probe: bool = true) -> Dictionary:
@@ -466,6 +515,13 @@ func bake_reachability(use_physics_probe: bool = true) -> Dictionary:
 			is_flush_thin_rim = (absf(wn.y) < 0.35 and r_sz.y <= 0.045 and maxf(r_sz.x, r_sz.z) >= 0.30)
 		var buried_bottom := is_tiny_bevel or is_wall_endcap or is_flush_thin_rim or (wn.y < -0.65 and wc.y <= 0.16) or (wn.y < -0.78 and wc.y <= 0.36) or (mesh_shape == 4 and wn.y < -0.65 and wc.y <= 1.25) or (absf(wn.y) < 0.35 and wc.y <= 0.065)
 		if buried_bottom:
+			skipped_faces += 1
+			continue
+
+		# Exterior north-building facade walls (House/Office/Store) only face south into the playable area.
+		# Their -Z north backs sit behind the facade line where the interior room's InvisibleBounds z_min
+		# otherwise fools the half-space/LOS probes into counting the outer back face as reachable!
+		if _is_exterior_facade_wall() and wn.z < -0.5:
 			skipped_faces += 1
 			continue
 
@@ -618,11 +674,7 @@ func bake_reachability(use_physics_probe: bool = true) -> Dictionary:
 				var lx := lerpf(ab_f.position.x, ab_f.end.x, (float(cx) + 0.5) / float(cell_n))
 				var lz := lerpf(ab_f.position.z, ab_f.end.z, (float(cz) + 0.5) / float(cell_n))
 				var wp := to_global(Vector3(lx, 0.0, lz))
-				var dq := PhysicsRayQueryParameters3D.create(wp + Vector3(0.0, 0.55, 0.0), wp + Vector3(0.0, 0.02, 0.0))
-				dq.collision_mask = 1
-				dq.hit_from_inside = true
-				dq.exclude = self_f
-				if not space.intersect_ray(dq).is_empty():
+				if _is_floor_point_buried(space, wp, self_f):
 					occ_f += 1
 		var vis_frac := clampf(float(f_tot - occ_f) / float(f_tot), 0.25, 1.0)
 		_total_reachable = maxi(1, int(round(float(total) * vis_frac)))
@@ -998,6 +1050,9 @@ func get_dirty_point_from_view(prefer_pos: Vector3, check_los: bool = false, ign
 						break
 				if not hit_f:
 					continue
+				if space != null and _is_floor_point_buried(space, wp_f, exclude_rids):
+					# Skip floor pixels physically buried inside hollow perimeter walls, house walls, or prop bases!
+					continue
 				if not has_first_unseen:
 					first_unseen = wp_f
 					has_first_unseen = true
@@ -1046,6 +1101,8 @@ func get_dirty_point_from_view(prefer_pos: Vector3, check_los: bool = false, ign
 			var py := clampi(int(uv_p.y * float(res)), 0, res - 1)
 			if raw_main[py * stride_main + px * 4] < 217:
 				var wp := to_global(v0 * bc.x + v1 * bc.y + v2 * bc.z)
+				if is_flat_horiz and space != null and _is_floor_point_buried(space, wp, exclude_rids):
+					continue
 				# For ultra-thin cylinders/legs (r < 0.12m), pull aim point toward the shaft center axis
 				# so rays strike squarely on the leg instead of skimming off a 2cm rim into air!
 				# For thin chair/table legs, keep wp slightly centered (0.35) so rays hit cleanly without losing which side is dirty
@@ -1156,6 +1213,8 @@ func get_dirty_point_from_view(prefer_pos: Vector3, check_los: bool = false, ign
 			if found_tri < 0:
 				continue
 			if mesh_shape == 2 and maxf(cyl_top_radius, cyl_bottom_radius) < 0.12 and absf(hit_n.y) > 0.65:
+				continue
+			if is_flat_horiz and space != null and _is_floor_point_buried(space, hit_wp, exclude_rids):
 				continue
 			var to_c := prefer_pos - hit_wp
 			var d_c := to_c.length()

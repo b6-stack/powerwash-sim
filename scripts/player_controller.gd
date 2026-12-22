@@ -1461,6 +1461,8 @@ func _step_bot(delta: float) -> void:
 							wn.y = 0.0
 							if wn.length_squared() > 0.01:
 								_bot_wall_norm = wn.normalized()
+						if _bot_wall_norm.length_squared() < 0.01 and _bot_target._is_exterior_facade_wall():
+							_bot_wall_norm = Vector3(0.0, 0.0, 1.0)
 		if _bot_target != null:
 			var eye_q := camera.global_position if camera else global_position
 			var view_res := _bot_target.get_dirty_point_from_view(eye_q, true, get_rid())
@@ -1743,7 +1745,7 @@ func _step_bot(delta: float) -> void:
 				var go_l := side_l if side_l.dot(fn) >= 0.0 else side_r
 				move_vec = (md * 0.25 + go_l * 0.95).normalized() * move_vec.length()
 	var target_v := move_vec * (move_speed * 0.88 * speed_mult * pace_mult)
-	var vel_blend := 1.0 - exp(-4.2 * delta)
+	var vel_blend := 1.0 - exp(-(7.8 if _nav_escape_t > 0.0 else 4.2) * delta)
 	_bot_vel = _bot_vel.lerp(target_v, vel_blend)
 	velocity.x = _bot_vel.x
 	velocity.z = _bot_vel.z
@@ -1764,35 +1766,44 @@ func _step_bot(delta: float) -> void:
 				head_on_wall = true
 				break
 		# Windowed net-displacement stuck detector (catches sliding/jittering against walls & loungers!)
-		_bot_progress_t += delta * (2.0 if head_on_wall else 1.0)
-		if _bot_progress_t >= 0.60:
-			var net_xz := Vector2(global_position.x - _bot_progress_anchor.x, global_position.z - _bot_progress_anchor.z).length()
+		# Give active nav escapes time to clear before re-triggering (prevents 1.2s ping-pong 3-strikes in open air!),
+		# and never interrupt an actively cleaning floor sweep unless colliding head-on with an obstacle.
+		var actively_cleaning_floor := (is_flat_floor and (not head_on_wall) and _is_spraying and _bot_stall_t < 1.0)
+		if actively_cleaning_floor:
 			_bot_progress_anchor = global_position
 			_bot_progress_t = 0.0
-			if net_xz < 0.45:
-				if (not is_flat_floor) and (not _bot_orbit_moving) and _bot_facing_dirty and horiz <= 4.2:
-					_bot_strafe_t = 0.0
-				else:
-					if not is_huge_surface and _bot_orbit_moving:
-						_bot_ring_path.clear()
-						_bot_orbit_moving = false
-						_bot_transit_t = 0.0
-					_begin_nav_escape()
-		elif global_position.distance_squared_to(_bot_last_pos) < 0.00025:
-			_bot_stuck_t += delta
-			if _bot_stuck_t > 0.55:
-				if (not is_flat_floor) and (not _bot_orbit_moving) and _bot_facing_dirty and horiz <= 4.2:
-					_bot_stuck_t = 0.0
-					_bot_strafe_t = 0.0
-				else:
-					if not is_huge_surface and _bot_orbit_moving:
-						_bot_ring_path.clear()
-						_bot_orbit_moving = false
-						_bot_transit_t = 0.0
-					_begin_nav_escape()
-					_bot_stuck_t = 0.0
-		else:
 			_bot_stuck_t = 0.0
+		else:
+			_bot_progress_t += delta * (2.0 if head_on_wall else 1.0)
+			var prog_win := 1.20 if (_nav_escape_t > 0.0 and not head_on_wall) else 0.60
+			if _bot_progress_t >= prog_win:
+				var net_xz := Vector2(global_position.x - _bot_progress_anchor.x, global_position.z - _bot_progress_anchor.z).length()
+				_bot_progress_anchor = global_position
+				_bot_progress_t = 0.0
+				if net_xz < 0.35:
+					if (not is_flat_floor) and (not _bot_orbit_moving) and _bot_facing_dirty and horiz <= 4.2:
+						_bot_strafe_t = 0.0
+					else:
+						if not is_huge_surface and _bot_orbit_moving:
+							_bot_ring_path.clear()
+							_bot_orbit_moving = false
+							_bot_transit_t = 0.0
+						_begin_nav_escape()
+			elif _nav_escape_t <= 0.0 and global_position.distance_squared_to(_bot_last_pos) < 0.00025:
+				_bot_stuck_t += delta
+				if _bot_stuck_t > 0.55:
+					if (not is_flat_floor) and (not _bot_orbit_moving) and _bot_facing_dirty and horiz <= 4.2:
+						_bot_stuck_t = 0.0
+						_bot_strafe_t = 0.0
+					else:
+						if not is_huge_surface and _bot_orbit_moving:
+							_bot_ring_path.clear()
+							_bot_orbit_moving = false
+							_bot_transit_t = 0.0
+						_begin_nav_escape()
+						_bot_stuck_t = 0.0
+			else:
+				_bot_stuck_t = 0.0
 	else:
 		_bot_progress_anchor = global_position
 		_bot_progress_t = 0.0
@@ -1827,7 +1838,19 @@ func _step_bot(delta: float) -> void:
 				if lsurf == null or _get_object_cluster_id(lsurf) != active_cid:
 					los_clear = false
 	var stream_obstructed := wand_blocked_foreign or (not los_clear)
-	if stream_obstructed:
+	if is_wall_mode and (not _bot_facing_dirty):
+		# If a wall has NO visible dirty faces left from inside the playable arena, do NOT burn
+		# repeated _begin_nav_escape() loops staring at an unreachable side/back — defer cleanly!
+		_bot_blocked_t += delta
+		_bot_spray_hold_t = 0.0
+		if _bot_blocked_t > 0.65:
+			_bot_blocked_t = 0.0
+			_bot_defer_target(_bot_target, "wall_no_facing_dirty")
+			_bot_target = null
+			_bot_stall_t = 0.0
+			set_spraying(false)
+			return
+	elif stream_obstructed:
 		_bot_blocked_t += delta
 		_bot_spray_hold_t = 0.0
 		if _bot_target != null:
