@@ -278,11 +278,16 @@ func _nav_steer_toward(goal_world: Vector3) -> Vector3:
 				_nav_path_idx += 1
 				continue
 			return Vector3(dx, 0.0, dz).normalized()
-		# NavMesh path ended short of goal (e.g. behind a solid wall or disconnected island):
-		# NEVER fall through to a blind straight-line walk into the wall!
-		var d_end := Vector3(goal_world.x - global_position.x, 0.0, goal_world.z - global_position.z)
-		if d_end.length() > 0.65:
+		var map_rid_end := get_world_3d().get_navigation_map()
+		var goal_s_end := NavigationServer3D.map_get_closest_point(map_rid_end, goal_world)
+		var last_p := _nav_path[_nav_path.size() - 1] if not _nav_path.is_empty() else global_position
+		# Disconnected NavMesh island (e.g. behind a solid wall): NEVER charge straight into the wall!
+		if Vector2(last_p.x - goal_s_end.x, last_p.z - goal_s_end.z).length() > 0.85:
 			return Vector3.ZERO
+		# Already at the closest reachable NavMesh point to goal_world: stop cleanly without wall-rubbing!
+		if Vector2(goal_s_end.x - global_position.x, goal_s_end.z - global_position.z).length() <= 0.35:
+			return Vector3.ZERO
+		var d_end := Vector3(goal_s_end.x - global_position.x, 0.0, goal_s_end.z - global_position.z)
 		return d_end.normalized() if d_end.length_squared() > 0.01 else Vector3.ZERO
 	var d := Vector3(goal_world.x - global_position.x, 0.0, goal_world.z - global_position.z)
 	return d.normalized() if d.length_squared() > 0.01 else Vector3.ZERO
@@ -1571,8 +1576,8 @@ func _step_bot(delta: float) -> void:
 				return
 			if _bot_stall_t >= 5.5:
 				toggle_fan_orientation()
-	elif _bot_stall_t >= 12.0:
-		_bot_defer_target(_bot_target, "stall_timeout")
+	elif _bot_stall_t >= 12.0 or (_bot_stall_t >= 3.2 and (not _is_spraying) and _nav_escape_t <= 0.0 and _bot_vel.length() < 0.25):
+		_bot_defer_target(_bot_target, "staring_timeout" if _bot_stall_t < 12.0 else "stall_timeout")
 		_bot_target = null
 		_bot_stall_t = 0.0
 		set_spraying(false)
@@ -1690,16 +1695,28 @@ func _step_bot(delta: float) -> void:
 			_bot_orbit_moving = false
 			_bot_transit_t = 0.0
 	elif is_wall_mode:
-		# Demo-tuned WALL mode: VERTICAL fan (Horizontal on thin strips) + profile standoff + brisk lateral strafe
+		# Demo-tuned WALL mode: pick the first NavMesh-walkable standoff so high gutters/copings NEVER
+		# target a spot inside a pool or carved prop, and stay patient during legitimate cross-yard walks!
 		var wall_n := _bot_wall_norm
 		if wall_n.length_squared() < 0.01:
 			var from_c := Vector3(global_position.x - obj_center.x, 0.0, global_position.z - obj_center.z)
 			wall_n = from_c.normalized() if from_c.length_squared() > 0.01 else Vector3.BACK
-		var stand_dist := clampf((3.15 if desired_nozzle == 3 else (2.9 if desired_nozzle == 2 else 3.3)) + stand_bias, 2.0, 4.2)
-		var goal_xz := Vector3(_bot_target_pos.x + wall_n.x * stand_dist, 0.0, _bot_target_pos.z + wall_n.z * stand_dist)
+		var pref_stand := clampf((2.45 if obj_center.y >= 2.2 else (3.0 if desired_nozzle == 3 else (2.75 if desired_nozzle == 2 else 3.15))) + stand_bias, 1.8, 3.8)
+		var goal_xz := Vector3(_bot_target_pos.x + wall_n.x * pref_stand, 0.0, _bot_target_pos.z + wall_n.z * pref_stand)
+		if LevelNavBaker.is_nav_ready(get_world_3d()):
+			var w_map := get_world_3d().get_navigation_map()
+			for try_d in [pref_stand, 2.25, 1.65, 3.10, 1.15]:
+				var cand_xz := Vector3(_bot_target_pos.x + wall_n.x * try_d, 0.0, _bot_target_pos.z + wall_n.z * try_d)
+				var snapped := NavigationServer3D.map_get_closest_point(w_map, cand_xz)
+				if Vector2(snapped.x - cand_xz.x, snapped.z - cand_xz.z).length() <= 0.45:
+					goal_xz = cand_xz
+					break
 		var to_wall_spot := Vector3(goal_xz.x - global_position.x, 0.0, goal_xz.z - global_position.z)
 		if to_wall_spot.length() > 0.30:
 			move_vec = _nav_steer_toward(goal_xz) * clampf(to_wall_spot.length() * 0.95, 0.45, 1.0)
+		# Keep stall timer patient ONLY while actively walking across a large yard (never while stopped!)
+		if to_wall_spot.length() > 4.5 and move_vec.length_squared() > 0.20 and _bot_vel.length() > 1.0:
+			_bot_stall_t = minf(_bot_stall_t, 2.0)
 	elif is_flat_floor:
 		# Lawn-mower FLOOR / CARPET mode: use TRUE _bot_target_pos (never lagging _bot_aim_pos!)
 		# and route cleanly AROUND props with NavMesh!
@@ -1714,7 +1731,7 @@ func _step_bot(delta: float) -> void:
 				if to_goal.length() > 0.28:
 					move_vec = _nav_steer_toward(goal_xz) * clampf(to_goal.length() * 0.95, 0.48, 1.0)
 			# Keep stall timer patient ONLY while actively moving across the yard (never freeze it while stopped!)
-			if true_horiz > 5.2 and move_vec.length_squared() > 0.20 and velocity.length() > 1.0:
+			if true_horiz > 5.2 and move_vec.length_squared() > 0.20 and _bot_vel.length() > 1.0:
 				_bot_stall_t = minf(_bot_stall_t, 2.0)
 	else:
 		var flat_to := Vector3(to_tgt.x, 0.0, to_tgt.z)
@@ -1856,7 +1873,9 @@ func _step_bot(delta: float) -> void:
 			_bot_stall_t = 0.0
 			set_spraying(false)
 			return
-	elif stream_obstructed:
+	elif stream_obstructed and (wand_blocked_foreign or dist <= max_r + 0.8):
+		# Only treat LOS occlusion as a spray block when actually IN spray range (or wand physically clipping)!
+		# Never hijack a long cross-yard NavMesh transit just because a distant chair crosses the 15m sightline!
 		_bot_blocked_t += delta
 		_bot_spray_hold_t = 0.0
 		if _bot_target != null:

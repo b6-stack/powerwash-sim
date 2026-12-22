@@ -17,7 +17,7 @@ static func bake_level_navmesh(scene_root: Node3D, exclude_water: bool = true) -
 	var nm := NavigationMesh.new()
 	nm.agent_radius = 0.50
 	nm.agent_height = 1.75
-	nm.agent_max_climb = 0.25
+	nm.agent_max_climb = 0.0
 	nm.agent_max_slope = 30.0
 	nm.cell_size = 0.25
 	nm.cell_height = 0.25
@@ -76,13 +76,13 @@ static func _gather_geometry(node: Node, src: NavigationMeshSourceGeometryData3D
 	# footprint so Recast NEVER bakes a "walkable island" on top of a lounger backrest or table seat!
 	if node is CleanablePrefab:
 		var pf := node as CleanablePrefab
-		if pf.exclude_from_navmesh and pf.default_bot_role != CleanableSurface.BotRole.FLOOR:
+		if (pf.exclude_from_navmesh or pf.prefab_id == "inground_pool") and pf.default_bot_role != CleanableSurface.BotRole.FLOOR:
 			if pf.prefab_id in ["wall_bay", "corner_post", "roof_eave"]:
 				pass # Tall walls/eaves bake cleanly via their StaticBody3D colliders below
 			else:
 				var fp := pf.get_footprint_world_rect()
 				if fp.size.x > 0.15 and fp.size.y > 0.15:
-					var pad := 0.55 # Full capsule + shoulder margin so NavMesh paths swing WIDE of prop corners & close pairs!
+					var pad := 0.45 # + 0.50m agent_radius = 0.95m generous berth without sealing walkways!
 					var verts := PackedVector3Array([
 						Vector3(fp.position.x - pad, 0.0, fp.position.y - pad),
 						Vector3(fp.end.x + pad, 0.0, fp.position.y - pad),
@@ -99,8 +99,8 @@ static func _gather_geometry(node: Node, src: NavigationMeshSourceGeometryData3D
 		if wm != null:
 			var aabb := wm.get_aabb()
 			var xf := (node as Node3D).global_transform
-			var mn := aabb.position - Vector3(0.18, 0.0, 0.18)
-			var mx := aabb.end + Vector3(0.18, 0.0, 0.18)
+			var mn := aabb.position - Vector3(0.28, 0.0, 0.28)
+			var mx := aabb.end + Vector3(0.28, 0.0, 0.28)
 			var verts := PackedVector3Array([
 				xf * Vector3(mn.x, 0.0, mn.z),
 				xf * Vector3(mx.x, 0.0, mn.z),
@@ -130,7 +130,7 @@ static func _gather_geometry(node: Node, src: NavigationMeshSourceGeometryData3D
 				var max_y := ctr.y + sz.y * 0.5
 				var is_wall_like := (sz.y >= 2.2 or maxf(sz.x, sz.z) >= 5.0)
 				if not is_wall_like and min_y <= 1.0 and max_y >= 0.12 and sz.y >= 0.10:
-					var pad := 0.42
+					var pad := 0.35
 					var hx := sz.x * 0.5 + pad
 					var hz := sz.z * 0.5 + pad
 					var verts := PackedVector3Array([

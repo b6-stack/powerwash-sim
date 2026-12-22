@@ -3,7 +3,7 @@ extends Node
 ## Global game state, persistent options, bankroll, scoring, and job configuration.
 
 const SAVE_PATH := "user://powerwash_save.cfg"
-const APP_VERSION := "v0.9.58"
+const APP_VERSION := "v0.9.59"
 
 const DEFAULT_PRIORITY_CATEGORIES := ["glass", "furniture", "fixtures", "pools", "trim", "gutters", "walls", "floors"]
 

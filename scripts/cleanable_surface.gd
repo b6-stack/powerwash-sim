@@ -219,9 +219,11 @@ func _setup_mesh() -> void:
 			elif approx_area < 1.35:
 				completion_threshold = 0.92
 		var tl_ct := surface_title.to_lower()
-		if tl_ct.find("post cap") >= 0:
+		if tl_ct.find("post cap") >= 0 or tl_ct.find("corner post") >= 0:
 			completion_threshold = minf(completion_threshold, 0.65)
-		elif tl_ct.find("corner post") >= 0 or tl_ct.find("wall coping") >= 0 or tl_ct.find("wall bay") >= 0 or tl_ct.find("south wall") >= 0 or tl_ct.find("courtyard wall") >= 0 or tl_ct.find("patio brick wall") >= 0 or tl_ct.find("south patio wall") >= 0 or tl_ct.find("fence") >= 0 or tl_ct.find("alley end") >= 0 or tl_ct.find("alley brick wall") >= 0 or tl_ct.find("alley coping") >= 0:
+		elif tl_ct.find("downspout") >= 0 or tl_ct.find("roof eave") >= 0:
+			completion_threshold = minf(completion_threshold, 0.82)
+		elif tl_ct.find("wall coping") >= 0 or tl_ct.find("wall bay") >= 0 or tl_ct.find("south wall") >= 0 or tl_ct.find("courtyard wall") >= 0 or tl_ct.find("patio brick wall") >= 0 or tl_ct.find("south patio wall") >= 0 or tl_ct.find("fence") >= 0 or tl_ct.find("alley end") >= 0 or tl_ct.find("alley brick wall") >= 0 or tl_ct.find("alley coping") >= 0:
 			completion_threshold = minf(completion_threshold, 0.78)
 		if mesh_shape == 0 and box_size == Vector3.ZERO:
 			_world_span = maxf(1.0, max_dim)
@@ -1108,6 +1110,8 @@ func get_dirty_point_from_view(prefer_pos: Vector3, check_los: bool = false, ign
 			var py := clampi(int(uv_p.y * float(res)), 0, res - 1)
 			if raw_main[py * stride_main + px * 4] < 217:
 				var wp := to_global(v0 * bc.x + v1 * bc.y + v2 * bc.z)
+				if get_parent() != null and get_parent().name.begins_with("CornerPostN") and wp.z < -2.92:
+					continue
 				if is_flat_horiz and space != null and _is_floor_point_buried(space, wp, exclude_rids):
 					continue
 				# For ultra-thin cylinders/legs (r < 0.12m), pull aim point toward the shaft center axis
@@ -1220,6 +1224,8 @@ func get_dirty_point_from_view(prefer_pos: Vector3, check_los: bool = false, ign
 			if found_tri < 0:
 				continue
 			if mesh_shape == 2 and maxf(cyl_top_radius, cyl_bottom_radius) < 0.12 and absf(hit_n.y) > 0.65:
+				continue
+			if get_parent() != null and get_parent().name.begins_with("CornerPostN") and hit_wp.z < -2.92:
 				continue
 			if is_flat_horiz and space != null and _is_floor_point_buried(space, hit_wp, exclude_rids):
 				continue
