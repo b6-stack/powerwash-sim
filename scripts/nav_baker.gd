@@ -38,7 +38,24 @@ static func _gather_geometry(node: Node, src: NavigationMeshSourceGeometryData3D
 	if node is CharacterBody3D or node is CanvasLayer or node is CPUParticles3D:
 		return
 	var nl := node.name.to_lower()
-	if exclude_water and (nl.find("water") >= 0 or nl.find("foliage") >= 0 or nl.find("shrub") >= 0):
+	# Carve pools/jacuzzis as exact projected holes so the NavMesh routes cleanly around water
+	# (never bakes a walkable floor underneath OR on top of PoolWater!).
+	if exclude_water and node is MeshInstance3D and nl.find("water") >= 0:
+		var wm := (node as MeshInstance3D).mesh
+		if wm != null:
+			var aabb := wm.get_aabb()
+			var xf := (node as Node3D).global_transform
+			var mn := aabb.position - Vector3(0.18, 0.0, 0.18)
+			var mx := aabb.end + Vector3(0.18, 0.0, 0.18)
+			var verts := PackedVector3Array([
+				xf * Vector3(mn.x, 0.0, mn.z),
+				xf * Vector3(mx.x, 0.0, mn.z),
+				xf * Vector3(mx.x, 0.0, mx.z),
+				xf * Vector3(mn.x, 0.0, mx.z),
+			])
+			src.add_projected_obstruction(verts, -0.5, 2.5, true)
+		return
+	if exclude_water and (nl.find("foliage") >= 0 or nl.find("shrub") >= 0):
 		return
 	if node is StaticBody3D:
 		var sb := node as StaticBody3D

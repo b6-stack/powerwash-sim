@@ -118,6 +118,14 @@ var _wand_blocked_surf: CleanableSurface = null
 var _wand_probe_sphere: SphereShape3D = null
 var _nav_agent: NavigationAgent3D = null
 var _nav_bake_attempted: bool = false
+var _nav_path: PackedVector3Array = PackedVector3Array()
+var _nav_path_idx: int = 0
+var _nav_path_goal: Vector3 = Vector3(1e9, 0.0, 1e9)
+var _nav_repath_t: float = 0.0
+var _nav_escape_t: float = 0.0
+var _nav_escape_goal: Vector3 = Vector3.ZERO
+var _nav_escape_origin: Vector3 = Vector3.ZERO
+var _bot_last_move_dir: Vector3 = Vector3.ZERO
 
 # Rich behavioral demo recorder (user://bot_demo.jsonl, toggled via F9 or Pause Menu)
 const DEMO_SAVE_PATH := "user://bot_demo.jsonl"
@@ -239,19 +247,63 @@ func _ensure_navmesh_baked() -> void:
 
 
 func _nav_steer_toward(goal_world: Vector3) -> Vector3:
+	## Stateful full-path NavMesh follower:
+	##   - Caches the computed path and advances strictly waypoint-by-waypoint (0.34m arrival radius),
+	##     NEVER skipping corner waypoints (prevents cutting diagonally back into V-pockets!).
+	##   - Repaths only when goal shifts > 0.75m, path finishes, or every 0.75s.
 	if LevelNavBaker.is_nav_ready(get_world_3d()):
-		var map_rid := get_world_3d().get_navigation_map()
-		var feet := Vector3(global_position.x, maxf(0.0, global_position.y - 0.85), global_position.z)
-		var start_s := NavigationServer3D.map_get_closest_point(map_rid, feet)
-		var goal_s := NavigationServer3D.map_get_closest_point(map_rid, goal_world)
-		var pts := NavigationServer3D.map_get_path(map_rid, start_s, goal_s, true)
-		for pt in pts:
-			var dx := pt.x - global_position.x
-			var dz := pt.z - global_position.z
-			if dx * dx + dz * dz >= 0.49: # First waypoint at least 0.70m ahead in XZ!
-				return Vector3(dx, 0.0, dz).normalized()
+		var goal_flat := Vector2(goal_world.x, goal_world.z)
+		var prev_flat := Vector2(_nav_path_goal.x, _nav_path_goal.z)
+		var need_repath := _nav_path.is_empty() or _nav_path_idx >= _nav_path.size() or _nav_repath_t <= 0.0 or goal_flat.distance_to(prev_flat) > 0.75
+		if need_repath:
+			var map_rid := get_world_3d().get_navigation_map()
+			var feet := Vector3(global_position.x, maxf(0.0, global_position.y - 0.85), global_position.z)
+			var start_s := NavigationServer3D.map_get_closest_point(map_rid, feet)
+			var goal_s := NavigationServer3D.map_get_closest_point(map_rid, goal_world)
+			_nav_path = NavigationServer3D.map_get_path(map_rid, start_s, goal_s, true)
+			_nav_path_idx = 0
+			_nav_path_goal = goal_world
+			_nav_repath_t = 0.75
+		while _nav_path_idx < _nav_path.size():
+			var wp := _nav_path[_nav_path_idx]
+			var dx := wp.x - global_position.x
+			var dz := wp.z - global_position.z
+			if dx * dx + dz * dz <= 0.115: # Tight 0.34m corner arrival — follow corners around V-traps!
+				_nav_path_idx += 1
+				continue
+			return Vector3(dx, 0.0, dz).normalized()
 	var d := Vector3(goal_world.x - global_position.x, 0.0, goal_world.z - global_position.z)
 	return d.normalized() if d.length_squared() > 0.01 else Vector3.ZERO
+
+
+func _begin_nav_escape() -> void:
+	## 8-direction open-space escape probe: backs ALL the way out of V-pockets (e.g. lounger + pool)
+	## into open floor before allowing the NavMesh to plot a fresh path around the obstacle.
+	var space := get_world_3d().direct_space_state if get_world_3d() != null else null
+	var origin := global_position + Vector3(0.0, 0.65, 0.0)
+	var best_dir := -_bot_last_move_dir if _bot_last_move_dir.length_squared() > 0.1 else Vector3.BACK
+	var best_score := -1.0
+	if space != null:
+		for i in range(8):
+			var ang := (float(i) / 8.0) * TAU
+			var dir := Vector3(cos(ang), 0.0, sin(ang))
+			var rq := PhysicsRayQueryParameters3D.create(origin, origin + dir * 3.0)
+			rq.collision_mask = 3
+			rq.exclude = [get_rid()]
+			var hit := space.intersect_ray(rq)
+			var clear_d := 3.0 if hit.is_empty() else origin.distance_to(hit["position"])
+			# Prefer directions with long clear run AND moving away from the stuck heading!
+			var away_bonus := 0.85 * maxf(0.0, -dir.dot(_bot_last_move_dir)) if _bot_last_move_dir.length_squared() > 0.1 else 0.0
+			var score := clear_d + away_bonus
+			if score > best_score and clear_d >= 0.85:
+				best_score = score
+				best_dir = dir
+	_nav_escape_origin = global_position
+	_nav_escape_goal = global_position + best_dir * 2.2
+	_nav_escape_t = 1.65
+	_nav_path = PackedVector3Array()
+	_nav_path_idx = 0
+	_nav_repath_t = 0.0
 
 
 func _apply_settings() -> void:
@@ -1235,6 +1287,7 @@ func _step_bot(delta: float) -> void:
 	_bot_retarget_t -= delta
 	_bot_sweep_t += delta
 	_bot_hud_t -= delta
+	_nav_repath_t = maxf(0.0, _nav_repath_t - delta)
 
 	# Admire freshly completed object cluster (never between legs/parts of the same object!)
 	if _bot_admire_t > 0.0:
@@ -1525,7 +1578,16 @@ func _step_bot(delta: float) -> void:
 
 	var stand_bias := _get_bot_profile().standoff_offset_m + _bot_standoff_jitter
 	var space_mv := get_world_3d().direct_space_state if get_world_3d() != null else null
-	if _bot_strafe_t > 0.0:
+	if _nav_escape_t > 0.0:
+		_nav_escape_t = maxf(0.0, _nav_escape_t - delta)
+		var to_esc := Vector3(_nav_escape_goal.x - global_position.x, 0.0, _nav_escape_goal.z - global_position.z)
+		var esc_dist := Vector2(global_position.x - _nav_escape_origin.x, global_position.z - _nav_escape_origin.z).length()
+		if esc_dist >= 1.45 or to_esc.length() <= 0.35:
+			_nav_escape_t = 0.0
+			_nav_repath_t = 0.0
+		else:
+			move_vec = to_esc.normalized() * 0.96
+	elif _bot_strafe_t > 0.0:
 		_bot_strafe_t -= delta
 		var fdir := flat_center.normalized() if center_dist > 0.05 else Vector3.FORWARD
 		var sdir := Vector3(-fdir.z, 0.0, fdir.x) * (_bot_strafe_dir * _bot_dir_flip)
@@ -1619,9 +1681,10 @@ func _step_bot(delta: float) -> void:
 	move_and_slide()
 
 	if move_vec.length_squared() > 0.08:
+		_bot_last_move_dir = Vector3(move_vec.x, 0.0, move_vec.z).normalized()
 		if global_position.distance_squared_to(_bot_last_pos) < 0.00025:
 			_bot_stuck_t += delta
-			if _bot_stuck_t > (0.65 if is_flat_floor else 0.75):
+			if _bot_stuck_t > (0.55 if is_flat_floor else 0.70):
 				# If already in range & seeing dirt on a 3D prop, hold still instead of twitching against neighbors!
 				if (not is_flat_floor) and (not _bot_orbit_moving) and _bot_facing_dirty and horiz <= 4.2:
 					_bot_stuck_t = 0.0
@@ -1631,8 +1694,9 @@ func _step_bot(delta: float) -> void:
 						_bot_ring_path.clear()
 						_bot_orbit_moving = false
 						_bot_transit_t = 0.0
-					_bot_strafe_t = 0.90 if is_flat_floor else 0.60
-					_bot_strafe_dir = -_bot_strafe_dir
+					# Commit to a full 8-ray open-space escape OUT of V-pockets (e.g. lounger + pool)
+					# before allowing the NavMesh to plot a fresh path around the obstacle!
+					_begin_nav_escape()
 					_bot_stuck_t = 0.0
 		else:
 			_bot_stuck_t = 0.0
