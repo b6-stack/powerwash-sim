@@ -85,6 +85,8 @@ var _tri_inv_d: PackedFloat32Array = PackedFloat32Array()
 var _cached_bounds_xform: Transform3D = Transform3D()
 var _cached_bounds_info: Dictionary = {}
 var _bounds_cached: bool = false
+var _floor_sweep_locked: bool = false
+var _floor_sweep_high_z: bool = true
 
 
 func set_vision_mode(mode: int) -> void:
@@ -899,6 +901,81 @@ func get_dirty_point_from_view(prefer_pos: Vector3, check_los: bool = false, ign
 
 	var raw_main := _mask_image.get_data()
 	var stride_main := res * 4
+
+	# Dedicated exact serpentine lawn-mower sweep for large flat horizontal floors (PlaneMesh / wide slabs):
+	# Scans true parallel world-aligned rows (~0.95m spacing, alternating -X->+X / +X->-X) and checks LOS
+	# sequentially WITHOUT skipping rows or randomly jumping via the sparse triangle fallback!
+	if is_flat_horiz and maxf(sz.x, sz.z) >= 4.0 and _tri_count <= 8:
+		var row_step_px := maxi(1, int(round(1.05 / maxf(0.5, sz.z) * float(res))))
+		var col_step_px := maxi(1, int(round(0.85 / maxf(0.5, sz.x) * float(res))))
+		# Lock the lawn-mower direction ONCE per floor so crossing the centerline never flips N<->S mid-job!
+		if not _floor_sweep_locked:
+			_floor_sweep_locked = true
+			var local_pref := to_local(prefer_pos)
+			_floor_sweep_high_z = (local_pref.z >= 0.0)
+		var rows_f: Array = range(res - 1, -1, -row_step_px) if _floor_sweep_high_z else range(0, res, row_step_px)
+		var row_idx := 0
+		var ray_checks := 0
+		var first_unseen := Vector3.ZERO
+		var has_first_unseen := false
+		for gy_raw in rows_f:
+			var gy_f: int = int(gy_raw)
+			var v_f := (float(gy_f) + 0.5) / float(res)
+			var r_off: int = gy_f * stride_main
+			var rev := (row_idx % 2 == 1)
+			row_idx += 1
+			var cols: Array = range(res - 1, -1, -col_step_px) if rev else range(0, res, col_step_px)
+			for gx_raw in cols:
+				var gx_f: int = int(gx_raw)
+				if raw_main[r_off + gx_f * 4] >= 217:
+					continue
+				var u_f := (float(gx_f) + 0.5) / float(res)
+				var wp_f := Vector3.ZERO
+				var wn_f := Vector3.UP
+				var hit_f := false
+				for f_i in range(_tri_count):
+					if u_f < _tri_u_min[f_i] or u_f > _tri_u_max[f_i] or v_f < _tri_v_min[f_i] or v_f > _tri_v_max[f_i]:
+						continue
+					var inv_df := _tri_inv_d[f_i]
+					if inv_df == 0.0:
+						continue
+					var fuv0 := _tri_uv0[f_i]
+					var fuv1 := _tri_uv1[f_i]
+					var fuv2 := _tri_uv2[f_i]
+					var af := ((fuv1.y - fuv2.y) * (u_f - fuv2.x) + (fuv2.x - fuv1.x) * (v_f - fuv2.y)) * inv_df
+					var bf := ((fuv2.y - fuv0.y) * (u_f - fuv2.x) + (fuv0.x - fuv2.x) * (v_f - fuv2.y)) * inv_df
+					var cf := 1.0 - af - bf
+					if af >= -0.02 and bf >= -0.02 and cf >= -0.02:
+						af = clampf(af, 0.0, 1.0)
+						bf = clampf(bf, 0.0, 1.0)
+						cf = maxf(0.0, 1.0 - af - bf)
+						var ws := maxf(0.001, af + bf + cf)
+						var fi0 := _mdt.get_face_vertex(f_i, 0)
+						var fi1 := _mdt.get_face_vertex(f_i, 1)
+						var fi2 := _mdt.get_face_vertex(f_i, 2)
+						wp_f = to_global((_mdt.get_vertex(fi0) * af + _mdt.get_vertex(fi1) * bf + _mdt.get_vertex(fi2) * cf) / ws)
+						wn_f = (g_basis * _tri_local_n[f_i]).normalized()
+						hit_f = true
+						break
+				if not hit_f:
+					continue
+				if not has_first_unseen:
+					first_unseen = wp_f
+					has_first_unseen = true
+				if space != null:
+					var lqf := PhysicsRayQueryParameters3D.create(prefer_pos, wp_f + wn_f * 0.025)
+					lqf.collision_mask = 1
+					lqf.exclude = exclude_rids
+					if space.intersect_ray(lqf).is_empty():
+						return {"found": true, "facing": true, "pos": wp_f}
+					ray_checks += 1
+					if ray_checks >= 36:
+						return {"found": true, "facing": true, "pos": first_unseen}
+				else:
+					return {"found": true, "facing": true, "pos": wp_f}
+		if has_first_unseen:
+			return {"found": true, "facing": true, "pos": first_unseen}
+
 	for f in range(0, _tri_count, tri_step):
 		var i0 := _mdt.get_face_vertex(f, 0)
 		var i1 := _mdt.get_face_vertex(f, 1)

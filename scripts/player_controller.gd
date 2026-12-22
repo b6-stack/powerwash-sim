@@ -1337,6 +1337,16 @@ func _step_bot(delta: float) -> void:
 					_bot_foam_t = prof_f.foam_duration_sec
 				if n_is_floor or n_is_wall:
 					_bot_wall_norm = Vector3.ZERO
+					if n_is_floor:
+						# Personality-driven logical floor sweep start (never random or flipping mid-floor!):
+						#   Methodical (TOP_DOWN) & Detailer (STRICT_PRIORITY): far edge -> work back toward exit!
+						#   Pro / Laid-Back / Speedrunner: nearest edge -> no wasted cross-yard hike!
+						var prof_fl := _get_bot_profile()
+						if prof_fl.order_mode == BotProfile.OrderMode.TOP_DOWN or prof_fl.order_mode == BotProfile.OrderMode.STRICT_PRIORITY:
+							_bot_target._floor_sweep_high_z = false
+						else:
+							_bot_target._floor_sweep_high_z = (_bot_target.to_local(global_position).z >= 0.0)
+						_bot_target._floor_sweep_locked = true
 					if n_is_wall:
 						var sw := _bot_target.get_dirty_face_samples(6)
 						if not sw.is_empty():
@@ -1470,7 +1480,11 @@ func _step_bot(delta: float) -> void:
 	var pin_thr := maxf(prof_n.nozzle_pinpoint_ratio, 0.96 if is_thin_wall_trim else prof_n.nozzle_pinpoint_ratio)
 	var nar_thr := prof_n.nozzle_narrow_ratio + (0.04 if is_huge_surface else 0.0)
 	var desired_nozzle := 3 # 40° Wide primary workhorse (matches player demo!)
-	if (_bot_view_stall_t >= 2.0 or cur_ratio >= pin_thr) and obj_rad >= 0.14 and not is_detailed and not is_glass_t:
+	if is_flat_floor and maxf(obj_sz.x, obj_sz.z) >= 2.5:
+		# Big flat floors MUST stay on 40° Wide (never randomly drop to 0° pinpoint on stalls or long walks!).
+		# Only tighten slightly to 25°/15° for stubborn final specks above 96%.
+		desired_nozzle = 1 if cur_ratio >= 0.98 else (2 if cur_ratio >= 0.96 else 3)
+	elif (_bot_view_stall_t >= 2.0 or cur_ratio >= pin_thr) and obj_rad >= 0.14 and not is_detailed and not is_glass_t:
 		desired_nozzle = 0 # 0° Pinpoint for stubborn final specks on solid parts
 	elif (_bot_view_stall_t >= 1.3 or cur_ratio >= nar_thr) or dist_to_tgt > 5.0:
 		desired_nozzle = 1 # 15° Narrow for long range or tight final cleanup on multi-part props
@@ -1545,15 +1559,19 @@ func _step_bot(delta: float) -> void:
 		if to_wall_spot.length() > 0.30:
 			move_vec = _nav_steer_toward(goal_xz) * clampf(to_wall_spot.length() * 0.95, 0.45, 1.0)
 	elif is_flat_floor:
-		# Demo-tuned FLOOR / CARPET mode: HORIZONTAL fan + 3.6m sweep distance back from active row!
-		var ideal_floor := clampf((3.6 if desired_nozzle == 3 else (3.0 if desired_nozzle == 2 else 3.2)) + stand_bias, 2.2, 4.5)
+		# Lawn-mower FLOOR / CARPET mode: HORIZONTAL 40° fan + NavMesh routing AROUND props (never ram straight through!)
+		var ideal_floor := clampf(2.9 + stand_bias, 2.1, 3.8)
 		var flat_to := Vector3(to_tgt.x, 0.0, to_tgt.z)
 		if flat_to.length_squared() > 0.01:
 			var fwd_dir := flat_to.normalized()
-			if horiz > ideal_floor + 0.45:
-				move_vec = fwd_dir * 0.96
-			elif horiz < ideal_floor - 0.55 and horiz > 0.25:
-				move_vec = -fwd_dir * 0.72
+			if horiz > ideal_floor + 0.45 or horiz < ideal_floor - 0.65:
+				var goal_xz := Vector3(_bot_target_pos.x, 0.0, _bot_target_pos.z) - fwd_dir * ideal_floor
+				var to_goal := Vector3(goal_xz.x - global_position.x, 0.0, goal_xz.z - global_position.z)
+				if to_goal.length() > 0.28:
+					move_vec = _nav_steer_toward(goal_xz) * clampf(to_goal.length() * 0.95, 0.48, 1.0)
+			# While walking across the yard to a distant row, keep stall timer patient so we finish the walk cleanly
+			if horiz > 5.2:
+				_bot_stall_t = minf(_bot_stall_t, 2.0)
 	else:
 		var flat_to := Vector3(to_tgt.x, 0.0, to_tgt.z)
 		if flat_to.length_squared() > 0.01:
@@ -1579,13 +1597,13 @@ func _step_bot(delta: float) -> void:
 	if move_vec.length_squared() > 0.08:
 		if global_position.distance_squared_to(_bot_last_pos) < 0.00025:
 			_bot_stuck_t += delta
-			if _bot_stuck_t > 0.75:
-				# Stop oscillating into walls — lock position here & wash everything visible, or replan!
+			if _bot_stuck_t > (0.65 if is_flat_floor else 0.75):
+				# Stop oscillating into walls/props — take a longer clean perpendicular detour around!
 				if not is_huge_surface and _bot_orbit_moving:
 					_bot_ring_path.clear()
 					_bot_orbit_moving = false
 					_bot_transit_t = 0.0
-				_bot_strafe_t = 0.45
+				_bot_strafe_t = 0.90 if is_flat_floor else 0.45
 				_bot_strafe_dir = -_bot_strafe_dir
 				_bot_stuck_t = 0.0
 		else:
