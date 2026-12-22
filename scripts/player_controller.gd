@@ -18,10 +18,10 @@ enum ToolType { WASHER = 0, BUCKET = 1, FOAM = 2, MOP = 3 }
 const TOOL_NAMES := ["Pressure Washer", "Water Bucket", "Soap Foam", "Scrub Mop"]
 
 const NOZZLES := [
-	{"name": "0° Pinpoint", "world_radius": 0.088, "strength": 1.00, "spread_deg": 0.4, "rays": 1, "range": 10.5, "falloff_exp": 0.65, "min_falloff": 0.48, "tightness": 0.96, "pitch_hz": 1.45, "color": Color(0.95, 0.28, 0.24)},
-	{"name": "15° Narrow", "world_radius": 0.148, "strength": 0.92, "spread_deg": 1.8, "rays": 3, "range": 9.2, "falloff_exp": 1.05, "min_falloff": 0.34, "tightness": 0.76, "pitch_hz": 1.18, "color": Color(0.96, 0.78, 0.20)},
-	{"name": "25° Medium", "world_radius": 0.230, "strength": 0.78, "spread_deg": 3.4, "rays": 5, "range": 8.0, "falloff_exp": 1.45, "min_falloff": 0.24, "tightness": 0.54, "pitch_hz": 0.96, "color": Color(0.28, 0.84, 0.42)},
-	{"name": "40° Wide", "world_radius": 0.480, "strength": 0.56, "spread_deg": 9.6, "rays": 9, "range": 6.4, "falloff_exp": 1.85, "min_falloff": 0.14, "tightness": 0.28, "pitch_hz": 0.76, "color": Color(0.92, 0.95, 0.98)},
+	{"name": "0° Pinpoint", "world_radius": 0.088, "strength": 0.88, "spread_deg": 0.4, "rays": 1, "range": 10.5, "falloff_exp": 0.65, "min_falloff": 0.48, "tightness": 0.96, "pitch_hz": 1.45, "color": Color(0.95, 0.28, 0.24)},
+	{"name": "15° Narrow", "world_radius": 0.148, "strength": 0.80, "spread_deg": 1.8, "rays": 3, "range": 9.2, "falloff_exp": 1.05, "min_falloff": 0.34, "tightness": 0.76, "pitch_hz": 1.18, "color": Color(0.96, 0.78, 0.20)},
+	{"name": "25° Medium", "world_radius": 0.230, "strength": 0.68, "spread_deg": 3.4, "rays": 5, "range": 8.0, "falloff_exp": 1.45, "min_falloff": 0.24, "tightness": 0.54, "pitch_hz": 0.96, "color": Color(0.28, 0.84, 0.42)},
+	{"name": "40° Wide", "world_radius": 0.480, "strength": 0.48, "spread_deg": 9.6, "rays": 9, "range": 6.4, "falloff_exp": 1.85, "min_falloff": 0.14, "tightness": 0.28, "pitch_hz": 0.76, "color": Color(0.92, 0.95, 0.98)},
 ]
 
 @export var move_speed: float = 4.2
@@ -1255,7 +1255,7 @@ func _perform_spray_casts() -> void:
 					var sb_sz: Vector3 = surf.get_world_bounds_info()["size"]
 					var is_broad_flat := _bot_is_floor_surface(surf, sb_sz) or _bot_is_wall_surface(surf, sb_sz) or maxf(sb_sz.x, sb_sz.z) >= 2.0
 					if is_broad_flat:
-						apply_str = clampf(maxf(apply_str * 2.2, 0.36 * edge_falloff), 0.0, 1.0)
+						apply_str = clampf(maxf(apply_str * 1.85, 0.30 * edge_falloff), 0.0, 1.0)
 						apply_rad *= 1.45
 				var nozzle_p := 1.0 if _nozzle_idx == 0 else (0.82 if _nozzle_idx == 1 else (0.52 if _nozzle_idx == 2 else 0.22))
 				surf.apply_spray_world(hit["position"], hit["normal"], apply_rad, apply_str, nozzle_p, dist)
@@ -1474,7 +1474,9 @@ func _step_bot(delta: float) -> void:
 						w_ax.y = 0.0
 						w_ax = w_ax.normalized() if w_ax.length_squared() > 0.01 else Vector3.RIGHT
 						_bot_target._wall_sweep_from_high = ((global_position - _bot_target.global_position).dot(w_ax) >= 0.0)
-						if prof_w.wall_sweep_style == BotProfile.WallSweepStyle.VERTICAL_COLUMNS:
+						if _bot_target.bot_role == CleanableSurface.BotRole.THIN_HORIZ_STRIP or w_sz.y <= 0.35:
+							_bot_target._wall_sweep_vertical = false
+						elif prof_w.wall_sweep_style == BotProfile.WallSweepStyle.VERTICAL_COLUMNS:
 							_bot_target._wall_sweep_vertical = true
 						elif prof_w.wall_sweep_style == BotProfile.WallSweepStyle.WINDOW_WIPER:
 							_bot_target._wall_sweep_vertical = false
