@@ -454,7 +454,11 @@ func bake_reachability(use_physics_probe: bool = true) -> Dictionary:
 				var end_on_x := ws.x >= ws.z and absf(ln.x) > 0.85
 				var end_on_z := ws.z > ws.x and absf(ln.z) > 0.85
 				is_wall_endcap = end_on_x or end_on_z
-		var buried_bottom := is_tiny_bevel or is_wall_endcap or (wn.y < -0.65 and wc.y <= 0.16) or (wn.y < -0.78 and wc.y <= 0.36) or (mesh_shape == 4 and wn.y < -0.65 and wc.y <= 1.25) or (absf(wn.y) < 0.35 and wc.y <= 0.065)
+		var is_flush_thin_rim := false
+		if mesh != null:
+			var r_sz := mesh.get_aabb().size
+			is_flush_thin_rim = (absf(wn.y) < 0.35 and r_sz.y <= 0.045 and maxf(r_sz.x, r_sz.z) >= 0.30)
+		var buried_bottom := is_tiny_bevel or is_wall_endcap or is_flush_thin_rim or (wn.y < -0.65 and wc.y <= 0.16) or (wn.y < -0.78 and wc.y <= 0.36) or (mesh_shape == 4 and wn.y < -0.65 and wc.y <= 1.25) or (absf(wn.y) < 0.35 and wc.y <= 0.065)
 		if buried_bottom:
 			skipped_faces += 1
 			continue

@@ -399,6 +399,9 @@ func _spawn_pool_lounger(parent: Node3D, pos: Vector3, yaw: float = 0.0) -> void
 
 const PREFAB_INGROUND_POOL := preload("res://prefabs/pools/inground_pool.tscn")
 const PREFAB_JACUZZI := preload("res://prefabs/pools/jacuzzi.tscn")
+const PREFAB_WALL_BAY := preload("res://prefabs/structures/wall_bay.tscn")
+const PREFAB_CORNER_POST := preload("res://prefabs/structures/corner_post.tscn")
+const PREFAB_ROOF_EAVE := preload("res://prefabs/structures/roof_eave.tscn")
 
 func _spawn_inground_pool(parent: Node3D, pos: Vector3) -> void:
 	var p := PREFAB_INGROUND_POOL.instantiate() as Node3D
@@ -826,8 +829,11 @@ func _build_procedural_backyard(player_node: Node3D) -> void:
 	_add_part(self, "House Wing L", Vector3(-hw + (hw - 7.0) * 0.5, 1.65, -3.0), Vector3(maxf(0.4, hw - 7.0), 3.3, 0.30), siding, 7, 1, 72)
 	_add_part(self, "House Wing R", Vector3(hw - (hw - 7.0) * 0.5, 1.65, -3.0), Vector3(maxf(0.4, hw - 7.0), 3.3, 0.30), siding, 7, 1, 72)
 	_add_part(self, "House Header", Vector3(0, 2.82, -3.0), Vector3(4.8, 0.96, 0.30), siding, 7, 1, 72)
-	_add_part(self, "Roof Fascia", Vector3(0, 3.28, -2.2), Vector3(fw + 0.5, 0.22, 0.12), STONE_LIGHT, 3, 3, 96, 0.015)
-	_add_part(self, "Rain Gutter", Vector3(0, 3.14, -2.08), Vector3(fw + 0.4, 0.12, 0.14), METAL_LIGHT, 5, 3, 96, 0.015)
+	var eave := PREFAB_ROOF_EAVE.instantiate() as Node3D
+	eave.name = "RoofEave"
+	eave.position = Vector3(0, 0, -2.18)
+	eave.scale = Vector3(maxf(0.5, (fw - 0.56) / 6.0), 1.0, 1.0)
+	add_child(eave)
 	_add_part(self, "Glass Door L", Vector3(-2.05, 1.18, -2.93), Vector3(1.15, 2.3, 0.02), GLASS_CLEAN, 0, 1, 96, 0.0, 4, 0.02, [], [], true)
 	_add_part(self, "Glass Door R", Vector3(2.05, 1.18, -2.93), Vector3(1.15, 2.3, 0.02), GLASS_CLEAN, 0, 1, 96, 0.0, 4, 0.02, [], [], true)
 	_spawn_downspout(self, -6.5, -2.75, 3.2)
@@ -848,11 +854,23 @@ func _build_procedural_backyard(player_node: Node3D) -> void:
 	_add_decor_box(hi, Vector3(0, 0.48, -6.2), Vector3(2.8, 0.72, 0.9), Color(0.30, 0.48, 0.56), 0.88)
 	_add_omni(hi, Vector3(0, 2.5, -4.8), Color(1.0, 0.84, 0.56), 2.5, 8.5)
 
+	# Modular zero-overlap perimeter walls: corner posts own intersections, wall bays span strictly between!
 	for sx in [-hw, hw]:
-		_add_part(self, "Estate Wall", Vector3(sx, 1.35, center_z), Vector3(0.42, 2.7, fd + 0.4), BRICK, 2, 3, 112, 0.025)
-		_add_part(self, "Estate Coping", Vector3(sx, 2.76, center_z), Vector3(0.54, 0.12, fd + 0.5), STONE_LIGHT, 4, 3, 80, 0.02)
-	_add_part(self, "South Estate Wall", Vector3(0, 1.35, south_z), Vector3(fw + 0.4, 2.7, 0.42), BRICK, 2, 3, 112, 0.025)
-	_add_part(self, "South Estate Coping", Vector3(0, 2.76, south_z), Vector3(fw + 0.5, 0.12, 0.54), STONE_LIGHT, 4, 3, 80, 0.02)
+		var cp := PREFAB_CORNER_POST.instantiate() as Node3D
+		cp.name = "CornerPost" + ("W" if sx < 0 else "E")
+		cp.position = Vector3(sx, 0, south_z)
+		add_child(cp)
+		var wbay := PREFAB_WALL_BAY.instantiate() as Node3D
+		wbay.name = "EstateWallBay" + ("W" if sx < 0 else "E")
+		wbay.position = Vector3(sx, 0, center_z - 0.14)
+		wbay.rotation_degrees.y = 90.0
+		wbay.scale = Vector3(maxf(0.5, (fd - 0.56) / 4.0), 1.0, 1.0)
+		add_child(wbay)
+	var sbay := PREFAB_WALL_BAY.instantiate() as Node3D
+	sbay.name = "SouthEstateWallBay"
+	sbay.position = Vector3(0, 0, south_z)
+	sbay.scale = Vector3(maxf(0.5, (fw - 0.56) / 4.0), 1.0, 1.0)
+	add_child(sbay)
 
 	# Choose Pool & Jacuzzi layout
 	var pm := _pool_mode

@@ -1,13 +1,23 @@
 {
 	"res://prefabs/pools/inground_pool.tscn|pro": {
 		"pass": false,
-		"ratio": 0.75,
-		"sim_s": 333.3
+		"ratio": 0.842,
+		"sim_s": 800.0
 	},
 	"res://prefabs/pools/jacuzzi.tscn|pro": {
 		"pass": true,
 		"ratio": 1.0,
 		"sim_s": 40.0
+	},
+	"res://prefabs/props/lamp_post.tscn|pro": {
+		"pass": true,
+		"ratio": 1.0,
+		"sim_s": 40.0
+	},
+	"res://prefabs/props/trash_bin.tscn|pro": {
+		"pass": true,
+		"ratio": 1.0,
+		"sim_s": 20.0
 	},
 	"res://prefabs/structures/corner_post.tscn|pro": {
 		"pass": true,
