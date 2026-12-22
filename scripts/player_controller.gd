@@ -76,6 +76,9 @@ var _bot_strafe_dir: float = 1.0
 var _bot_last_pos: Vector3 = Vector3.ZERO
 var _bot_progress_anchor: Vector3 = Vector3.ZERO
 var _bot_progress_t: float = 0.0
+var _bot_loop_anchor: Vector3 = Vector3.ZERO
+var _bot_loop_t: float = 0.0
+var _bot_transit_total_t: float = 0.0
 var _bot_stall_t: float = 0.0
 var _bot_last_ratio: float = 0.0
 var _bot_skip: Dictionary = {} # instance_id -> remaining cooldown seconds
@@ -1419,6 +1422,10 @@ func _step_bot(delta: float) -> void:
 			_bot_standoff_jitter = _bot_rng.randf_range(-prof.standoff_jitter_m, prof.standoff_jitter_m)
 			_bot_dir_flip = -1.0 if (_bot_rng.randf() < prof.direction_flip_chance) else 1.0
 			_bot_stall_t = 0.0
+			_bot_transit_total_t = 0.0
+			_bot_loop_t = 0.0
+			_bot_loop_anchor = global_position
+			_nav_escape_fail_count = 0
 			_bot_view_stall_t = 0.0
 			_bot_orbit_moving = false
 			_bot_ring.clear()
@@ -1540,9 +1547,27 @@ func _step_bot(delta: float) -> void:
 	if cur_ratio > _bot_last_ratio + prog_eps:
 		_bot_last_ratio = cur_ratio
 		_bot_stall_t = 0.0
+		_bot_transit_total_t = 0.0
+		_bot_loop_t = 0.0
+		_bot_loop_anchor = global_position
+		_nav_escape_fail_count = 0
 		_bot_view_stall_t = 0.0
 	else:
 		_bot_stall_t += delta
+		_bot_transit_total_t += delta
+		_bot_loop_t += delta
+		if _bot_loop_t >= 4.5:
+			var loop_net := Vector2(global_position.x - _bot_loop_anchor.x, global_position.z - _bot_loop_anchor.z).length()
+			_bot_loop_anchor = global_position
+			_bot_loop_t = 0.0
+			if loop_net < 1.8 and not _is_spraying and _bot_transit_total_t >= 5.0:
+				_bot_defer_target(_bot_target, "oscillation_loop")
+				_bot_target = null
+				_bot_stall_t = 0.0
+				_bot_transit_total_t = 0.0
+				_nav_escape_fail_count = 0
+				set_spraying(false)
+				return
 		if not _bot_orbit_moving:
 			_bot_view_stall_t += delta
 
@@ -1593,10 +1618,13 @@ func _step_bot(delta: float) -> void:
 				return
 			if _bot_stall_t >= 5.5:
 				toggle_fan_orientation()
-	elif _bot_stall_t >= 12.0 or (_bot_stall_t >= 3.2 and (not _is_spraying) and _nav_escape_t <= 0.0 and _bot_vel.length() < 0.25):
-		_bot_defer_target(_bot_target, "staring_timeout" if _bot_stall_t < 12.0 else "stall_timeout")
+	elif _bot_stall_t >= 12.0 or _bot_transit_total_t >= 14.0 or (_bot_stall_t >= 3.2 and (not _is_spraying) and _nav_escape_t <= 0.0 and _bot_vel.length() < 0.25):
+		var r_to := "oscillation_timeout" if _bot_transit_total_t >= 14.0 else ("staring_timeout" if _bot_stall_t < 12.0 else "stall_timeout")
+		_bot_defer_target(_bot_target, r_to)
 		_bot_target = null
 		_bot_stall_t = 0.0
+		_bot_transit_total_t = 0.0
+		_nav_escape_fail_count = 0
 		set_spraying(false)
 		return
 
@@ -1675,7 +1703,8 @@ func _step_bot(delta: float) -> void:
 		if esc_dist >= 1.45 or to_esc.length() <= 0.35:
 			_nav_escape_t = 0.0
 			_nav_repath_t = 0.0
-			_nav_escape_fail_count = 0
+			# Do NOT reset _nav_escape_fail_count here! Only reset on real cleaning progress or new target
+			# so a 1.5m V-pocket bounce loop hits 3 strikes cleanly instead of oscillating forever!
 		else:
 			move_vec = to_esc.normalized() * 0.96
 	elif _bot_strafe_t > 0.0:

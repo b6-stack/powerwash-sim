@@ -457,7 +457,7 @@ func _spawn_inground_pool(parent: Node3D, pos: Vector3) -> void:
 	p.position = pos
 	parent.add_child(p)
 	# Reserve full pool deck AND south patio lounger strip so nothing spawns inches from loungers!
-	_reserve_rect(pos.x - 4.5, pos.z - 3.3, pos.x + 4.5, pos.z + 5.7)
+	_reserve_rect(pos.x - 4.5, pos.z - 3.3, pos.x + 4.5, pos.z + 7.1)
 	# Register exact outer deck rect (8.4x6.2) so adjoining floor prefabs butt flush around the pool!
 	_floor_cutouts.append(Rect2(pos.x - 4.2, pos.z - 3.1, 8.4, 6.2))
 
@@ -471,9 +471,9 @@ func _spawn_inground_pool(parent: Node3D, pos: Vector3) -> void:
 		_add_part(p, "Pool Ladder Drop", Vector3(lx - 0.16, 0.52, lz), Vector3.ZERO, METAL_LIGHT, 5, 2, 28, 0.0, 4, 0.02, [0.026, 0.026, 0.82, 10])
 	for ry in [0.24, 0.48]:
 		_add_part(p, "Pool Ladder Rung", Vector3(lx - 0.16, ry, 0), Vector3(0.08, 0.03, 0.52), METAL_LIGHT, 5, 3, 24, 0.008)
-	# Loungers sit cleanly on patio with generous 1.8m walkway between them, facing north toward pool center!
+	# Loungers sit cleanly on patio with generous 1.6m aisle north of the pool deck (zero V-pocket!) & 1.8m between them!
 	for lx_pos in [-1.95, 0.65]:
-		var lpos := Vector3(lx_pos, 0.0, pd * 0.5 + 2.35)
+		var lpos := Vector3(lx_pos, 0.0, pd * 0.5 + 3.65)
 		_spawn_pool_lounger(p, lpos, _yaw_toward(lpos, Vector3.ZERO))
 
 
