@@ -2568,6 +2568,38 @@ func _rebuild_bot_queue() -> void:
 		_rebuild_bot_queue()
 
 
+func _find_unfinished_higher_priority(cand_rank: int) -> CleanableSurface:
+	## Upper-level priority checker: before moving down to a lower priority tier (e.g. Groundskeeper
+	## leaving floors/walls for pools/furniture), verify ALL higher-priority surfaces are truly complete.
+	## Re-engages any unfinished higher-priority surface (even if temporarily deferred, up to 2 retries)
+	## so incomplete walls/floors are finished instead of abandoned!
+	if get_tree() == null or cand_rank <= 0:
+		return null
+	var best_retry: CleanableSurface = null
+	var best_retry_rank := cand_rank
+	var best_retry_d := INF
+	for node in get_tree().get_nodes_in_group("cleanable"):
+		if not (node is CleanableSurface):
+			continue
+		var s := node as CleanableSurface
+		if s.is_completed or s.bot_role == CleanableSurface.BotRole.DECOR_ONLY or _is_category_skipped(s):
+			continue
+		var rk := _get_priority_rank(s)
+		if rk >= cand_rank:
+			continue
+		var sid := s.get_instance_id()
+		if _bot_skip.has(sid) and int(_bot_skip_count.get(sid, 0)) <= 2:
+			var d := global_position.distance_squared_to(s.get_world_bounds_info()["center"])
+			if rk < best_retry_rank or (rk == best_retry_rank and d < best_retry_d):
+				best_retry = s
+				best_retry_rank = rk
+				best_retry_d = d
+	if best_retry != null:
+		_bot_skip.erase(best_retry.get_instance_id())
+		return best_retry
+	return null
+
+
 func _pop_next_bot_target() -> CleanableSurface:
 	## Finish-the-object rule: when finish_prop_strictness >= 0.70 (Pro, Methodical, Detailer, Laid-Back),
 	## finish ALL reachable sibling parts of the active object cluster (e.g. AC struts -> grille -> body)
@@ -2589,6 +2621,11 @@ func _pop_next_bot_target() -> CleanableSurface:
 			_bot_queue.remove_at(0)
 			continue
 		if prof.finish_prop_strictness >= 0.70:
+			var hi_retry := _find_unfinished_higher_priority(_get_priority_rank(head))
+			if hi_retry != null:
+				_bot_queue.erase(hi_retry)
+				_bot_active_cluster_id = _get_object_cluster_id(hi_retry)
+				return hi_retry
 			_bot_queue.remove_at(0)
 			_bot_active_cluster_id = _get_object_cluster_id(head)
 			return head
@@ -2613,6 +2650,11 @@ func _pop_next_bot_target() -> CleanableSurface:
 		_bot_active_cluster_id = -1
 		return null
 	var picked: CleanableSurface = _bot_queue[best_i]
+	var hi_retry_2 := _find_unfinished_higher_priority(_get_priority_rank(picked))
+	if hi_retry_2 != null:
+		_bot_queue.erase(hi_retry_2)
+		_bot_active_cluster_id = _get_object_cluster_id(hi_retry_2)
+		return hi_retry_2
 	_bot_queue.remove_at(best_i)
 	_bot_active_cluster_id = _get_object_cluster_id(picked)
 	return picked

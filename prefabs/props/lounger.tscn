@@ -94,7 +94,7 @@ slat_gap = 0.025
 bot_role = 4
 
 [node name="Backrest" type="MeshInstance3D" parent="."]
-transform = Transform3D(1, 0, 0, 0, 0.809017, 0.587785, 0, -0.587785, 0.809017, 0, 0.56, -0.62)
+transform = Transform3D(1, 0, 0, 0, 0.927184, 0.374607, 0, -0.374607, 0.927184, 0, 0.46, -0.62)
 script = ExtResource("2_surf")
 surface_title = "Lounger Backrest"
 mask_resolution = 44
