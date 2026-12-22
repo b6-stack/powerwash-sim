@@ -219,7 +219,9 @@ func _setup_mesh() -> void:
 			elif approx_area < 1.35:
 				completion_threshold = 0.92
 		var tl_ct := surface_title.to_lower()
-		if tl_ct.find("post cap") >= 0 or tl_ct.find("corner post") >= 0 or tl_ct.find("wall coping") >= 0 or tl_ct.find("wall bay") >= 0 or tl_ct.find("south wall") >= 0 or tl_ct.find("courtyard wall") >= 0 or tl_ct.find("patio brick wall") >= 0 or tl_ct.find("south patio wall") >= 0 or tl_ct.find("fence") >= 0 or tl_ct.find("alley end") >= 0 or tl_ct.find("alley brick wall") >= 0 or tl_ct.find("alley coping") >= 0:
+		if tl_ct.find("post cap") >= 0:
+			completion_threshold = minf(completion_threshold, 0.65)
+		elif tl_ct.find("corner post") >= 0 or tl_ct.find("wall coping") >= 0 or tl_ct.find("wall bay") >= 0 or tl_ct.find("south wall") >= 0 or tl_ct.find("courtyard wall") >= 0 or tl_ct.find("patio brick wall") >= 0 or tl_ct.find("south patio wall") >= 0 or tl_ct.find("fence") >= 0 or tl_ct.find("alley end") >= 0 or tl_ct.find("alley brick wall") >= 0 or tl_ct.find("alley coping") >= 0:
 			completion_threshold = minf(completion_threshold, 0.78)
 		if mesh_shape == 0 and box_size == Vector3.ZERO:
 			_world_span = maxf(1.0, max_dim)
@@ -433,8 +435,13 @@ func _get_playable_bounds() -> Dictionary:
 
 func _is_exterior_facade_wall() -> bool:
 	var tl := surface_title.to_lower()
+	var par_n := get_parent().name.to_lower() if get_parent() != null else ""
+	var is_north_corner_post := (par_n.begins_with("cornerpostn") or (tl.begins_with("corner post") and is_inside_tree() and global_position.z < 0.0))
+	var is_north_downspout := (tl.begins_with("downspout") and is_inside_tree() and global_position.z < 0.0)
 	return (
-		tl.begins_with("house wall")
+		is_north_corner_post
+		or is_north_downspout
+		or tl.begins_with("house wall")
 		or tl.begins_with("house wing")
 		or tl.begins_with("house header")
 		or tl.begins_with("office column")

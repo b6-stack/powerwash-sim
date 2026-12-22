@@ -41,7 +41,7 @@ surface_style = 4
 mesh_shape = 3
 box_size = Vector3(0.56, 0.12, 0.56)
 bevel_size = 0.018
-completion_threshold = 0.78
+completion_threshold = 0.65
 bot_role = 4
 category_tags = PackedStringArray("trim")
 

@@ -278,6 +278,12 @@ func _nav_steer_toward(goal_world: Vector3) -> Vector3:
 				_nav_path_idx += 1
 				continue
 			return Vector3(dx, 0.0, dz).normalized()
+		# NavMesh path ended short of goal (e.g. behind a solid wall or disconnected island):
+		# NEVER fall through to a blind straight-line walk into the wall!
+		var d_end := Vector3(goal_world.x - global_position.x, 0.0, goal_world.z - global_position.z)
+		if d_end.length() > 0.65:
+			return Vector3.ZERO
+		return d_end.normalized() if d_end.length_squared() > 0.01 else Vector3.ZERO
 	var d := Vector3(goal_world.x - global_position.x, 0.0, goal_world.z - global_position.z)
 	return d.normalized() if d.length_squared() > 0.01 else Vector3.ZERO
 
@@ -1931,8 +1937,16 @@ func _build_bot_ring_map(surf: CleanableSurface) -> void:
 		if pd.length_squared() > 0.04:
 			ladder_deck_dir = pd.normalized()
 
-	var playable_ring := LevelNavBaker._get_playable_rect(get_tree().current_scene) if (get_tree() != null and get_tree().current_scene != null) else Rect2()
+	var ring_root: Node = get_tree().current_scene if (get_tree() != null and get_tree().current_scene != null) else null
+	if ring_root == null and surf != null:
+		ring_root = surf.get_parent()
+		while ring_root != null and ring_root.get_parent() != null and get_tree() != null and ring_root.get_parent() != get_tree().root:
+			ring_root = ring_root.get_parent()
+	var playable_ring := LevelNavBaker._get_playable_rect(ring_root) if ring_root != null else Rect2()
 	var has_ring_bounds := (playable_ring.size.x > 1.0 and playable_ring.size.y > 1.0)
+	var nav_ready_ring := LevelNavBaker.is_nav_ready(get_world_3d())
+	var nav_map_ring := get_world_3d().get_navigation_map() if nav_ready_ring else RID()
+	var feet_snapped_ring := NavigationServer3D.map_get_closest_point(nav_map_ring, Vector3(global_position.x, maxf(0.0, global_position.y - 0.85), global_position.z)) if nav_ready_ring else Vector3.ZERO
 	for s in range(BOT_RING_SLOTS):
 		var ang := (float(s) / float(BOT_RING_SLOTS)) * TAU
 		var dir := Vector3(cos(ang), 0.0, sin(ang))
@@ -1992,6 +2006,17 @@ func _build_bot_ring_map(surf: CleanableSurface) -> void:
 			var lh := space.intersect_ray(lq)
 			if not lh.is_empty():
 				continue
+
+			# 4. Connected NavMesh reachability check: NEVER place a ring slot on a disconnected island
+			# behind a solid wall (e.g. behind House Wing R / Office Wing Wall / Store Wing)!
+			if nav_ready_ring:
+				var g_snap := NavigationServer3D.map_get_closest_point(nav_map_ring, stand_pos)
+				var p_chk := NavigationServer3D.map_get_path(nav_map_ring, feet_snapped_ring, g_snap, true)
+				if p_chk.is_empty():
+					continue
+				var last_wp := p_chk[p_chk.size() - 1]
+				if Vector2(last_wp.x - stand_pos.x, last_wp.z - stand_pos.z).length() > 0.90:
+					continue
 
 			# Prefer true ground-level standing spots (y <= 0.35m); avoid climbing garden soil/shrubs unless no ground spot works!
 			if stand_pos.y > 0.35:
