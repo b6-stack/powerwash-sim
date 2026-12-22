@@ -92,9 +92,40 @@ void fragment() {
 	float wet = clamp(mask_rgba.a, 0.0, 1.0); // Evaporating dampness (NOT grime!)
 	vec2 w_uv = get_world_uv(v_world_pos, v_world_normal);
 
+	// Surface-specific grime texture & pattern (streaks on siding/roofs, rust speckles on metal,
+	// moss blooms on brick/stone, grain mildew on wood, mineral scale/algae on pool tiles, lint on carpet!)
 	float grime_pattern = noise(w_uv * 2.8) * 0.62 + noise(w_uv * 8.5) * 0.38;
 	vec3 dirty_albedo = mix(dirt_color.rgb, grime_accent.rgb, smoothstep(0.32, 0.78, grime_pattern));
-	if (surface_style == 12) {
+	if (surface_style == 1) {
+		// Tile: tracked mud blotches + fine grit speckles
+		float grit = smoothstep(0.68, 0.88, noise(w_uv * 22.0));
+		dirty_albedo = mix(dirty_albedo, dirt_color.rgb * 0.62, grit * 0.45);
+	} else if (surface_style == 2 || surface_style == 4) {
+		// Brick & Stone: broad urban soot + patchy creeping moss/lichen blooms
+		float soot = noise(w_uv * 1.9);
+		float moss = smoothstep(0.56, 0.80, noise(w_uv * 5.8 + vec2(3.7, 1.9)) * 0.65 + noise(w_uv * 14.0) * 0.35);
+		dirty_albedo = mix(dirt_color.rgb * mix(0.75, 1.15, soot), grime_accent.rgb, moss * 0.85);
+	} else if (surface_style == 3) {
+		// Wood: grain-aligned weathered gray mildew + mossy streaks
+		float streak = noise(vec2(w_uv.x * 10.5, w_uv.y * 2.2)) * 0.65 + noise(w_uv * 7.0) * 0.35;
+		dirty_albedo = mix(dirt_color.rgb, grime_accent.rgb, smoothstep(0.38, 0.76, streak));
+	} else if (surface_style == 5 || surface_style == 8) {
+		// Metal & Grate: pitted orange-brown rust speckles + dark oily streaks
+		float rust_patch = smoothstep(0.42, 0.76, noise(w_uv * 4.5) * 0.55 + noise(w_uv * 16.5) * 0.45);
+		float oil_streak = smoothstep(0.55, 0.84, noise(vec2(w_uv.x * 8.0, w_uv.y * 2.0)));
+		dirty_albedo = mix(grime_accent.rgb, dirt_color.rgb, rust_patch);
+		dirty_albedo = mix(dirty_albedo, vec3(0.08, 0.08, 0.09), oil_streak * 0.45);
+	} else if (surface_style == 7 || surface_style == 10) {
+		// Siding & Shingles: vertical rainwater dirt streaks + green mildew/algae runs
+		float rain = noise(vec2(w_uv.x * 7.5, w_uv.y * 1.35)) * 0.7 + noise(vec2(w_uv.x * 18.0, w_uv.y * 3.0)) * 0.3;
+		dirty_albedo = mix(dirt_color.rgb * 0.88, grime_accent.rgb, smoothstep(0.40, 0.78, rain));
+	} else if (surface_style == 11) {
+		// PoolTile: chalky calcium scale rings + teal-green algae blooms
+		float algae = smoothstep(0.44, 0.78, noise(w_uv * 4.8) * 0.6 + noise(w_uv * 13.0) * 0.4);
+		float scale_crust = smoothstep(0.62, 0.86, noise(w_uv * 19.0 + vec2(2.3, 5.1)));
+		dirty_albedo = mix(dirt_color.rgb, grime_accent.rgb, algae * 0.85);
+		dirty_albedo = mix(dirty_albedo, vec3(0.66, 0.68, 0.64), scale_crust * 0.38);
+	} else if (surface_style == 12) {
 		// Filthy carpet: matted mud stains + scattered junk/crumb/lint flecks!
 		float lint = smoothstep(0.76, 0.88, noise(w_uv * 26.0));
 		float crumbs = smoothstep(0.82, 0.92, noise(w_uv * 42.0 + vec2(4.1, 7.3)));

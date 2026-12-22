@@ -23,6 +23,22 @@ const STYLE_TEX_MAP := {
 	11: ["res://textures/pool_tile_albedo.png", "res://textures/pool_tile_normal.png"],
 }
 
+const STYLE_GRIME_PALETTE := {
+	# [dirt_color, grime_accent] tailored to each physical material type!
+	1: [Color(0.28, 0.24, 0.18), Color(0.15, 0.14, 0.11)], # Tile: earthy tracked mud + dark grout soot
+	2: [Color(0.18, 0.16, 0.15), Color(0.14, 0.23, 0.11)], # Brick: charcoal soot + creeping wall moss
+	3: [Color(0.26, 0.25, 0.21), Color(0.13, 0.22, 0.11)], # Wood: weathered mildew + green algae
+	4: [Color(0.20, 0.19, 0.17), Color(0.16, 0.20, 0.13)], # Stone/Concrete: oil-stained urban grime + lichen
+	5: [Color(0.34, 0.18, 0.10), Color(0.16, 0.14, 0.13)], # Metal: rust oxidation + dark oil grime
+	6: [Color(0.32, 0.29, 0.22), Color(0.20, 0.18, 0.13)], # Foliage: road dust & dry pollen film
+	7: [Color(0.27, 0.25, 0.20), Color(0.16, 0.24, 0.14)], # Siding: rainwater streaks + pale green mildew
+	8: [Color(0.14, 0.12, 0.11), Color(0.30, 0.16, 0.09)], # Grate: dark grease sludge + rust crust
+	9: [Color(0.22, 0.16, 0.10), Color(0.14, 0.11, 0.07)], # Soil: caked dry mud crust
+	10: [Color(0.15, 0.14, 0.13), Color(0.14, 0.24, 0.10)], # Shingles: black roof algae + moss
+	11: [Color(0.46, 0.48, 0.44), Color(0.12, 0.30, 0.18)], # PoolTile: chalky calcium scale + pool algae
+	12: [Color(0.28, 0.22, 0.15), Color(0.16, 0.13, 0.09)], # Carpet: matted mud & stain patches
+}
+
 static var _tex_cache: Dictionary = {}
 
 @export_enum("Plain", "Tile", "Brick", "Wood", "Stone", "Metal", "Foliage", "Siding", "Grate", "Soil", "Shingles", "PoolTile", "Carpet") var surface_style: int = 0
@@ -275,12 +291,21 @@ func _setup_mask_and_material() -> void:
 	_total_pixels = mask_resolution * mask_resolution
 	_total_reachable = _total_pixels
 
+	var eff_dirt := dirt_color
+	var eff_grime := grime_accent
+	if not is_glass and STYLE_GRIME_PALETTE.has(surface_style):
+		# Apply material-specific grime palette automatically when using standard brown dirt defaults
+		var is_default_dirt := (absf(dirt_color.r - 0.24) <= 0.03 and absf(dirt_color.g - 0.20) <= 0.03 and absf(dirt_color.b - 0.14) <= 0.03)
+		if is_default_dirt:
+			var pal_g: Array = STYLE_GRIME_PALETTE[surface_style]
+			eff_dirt = pal_g[0]
+			eff_grime = pal_g[1]
 	_shader_mat = ShaderMaterial.new()
 	_shader_mat.shader = preload("res://shaders/cleanable_glass.gdshader") if is_glass else preload("res://shaders/cleanable_surface.gdshader")
 	_shader_mat.set_shader_parameter("mask_tex", _mask_texture)
 	_shader_mat.set_shader_parameter("clean_color", clean_color)
-	_shader_mat.set_shader_parameter("dirt_color", dirt_color)
-	_shader_mat.set_shader_parameter("grime_accent", grime_accent)
+	_shader_mat.set_shader_parameter("dirt_color", eff_dirt)
+	_shader_mat.set_shader_parameter("grime_accent", eff_grime)
 	_shader_mat.set_shader_parameter("uv_scale", uv_scale)
 	_shader_mat.set_shader_parameter("surface_style", surface_style)
 	if not is_glass and STYLE_TEX_MAP.has(surface_style):
