@@ -48,7 +48,7 @@ static func _gather_geometry(node: Node, src: NavigationMeshSourceGeometryData3D
 			else:
 				var fp := pf.get_footprint_world_rect()
 				if fp.size.x > 0.15 and fp.size.y > 0.15:
-					var pad := 0.28 # Wide clearance beyond 0.35m player capsule so paths never brush prop corners!
+					var pad := 0.55 # Full capsule + shoulder margin so NavMesh paths swing WIDE of prop corners & close pairs!
 					var verts := PackedVector3Array([
 						Vector3(fp.position.x - pad, 0.0, fp.position.y - pad),
 						Vector3(fp.end.x + pad, 0.0, fp.position.y - pad),
@@ -84,9 +84,27 @@ static func _gather_geometry(node: Node, src: NavigationMeshSourceGeometryData3D
 		var parent := sb.get_parent()
 		if parent is CleanableSurface:
 			var cs := parent as CleanableSurface
-			# Ignore glass doors when baking solid floor/wall nav geometry? Keep as wall obstacle so bot stays outside!
-			if cs.is_glass:
-				pass
+			# Universal rule: ALL standing/mid-height non-floor props (including legacy inline Dumpster,
+			# Fountain, BikeRack, Barrel, Pallet, Heater, MenuBoard, Transformer) carve blocking NavMesh holes!
+			if cs.bot_role != CleanableSurface.BotRole.FLOOR and cs.bot_role != CleanableSurface.BotRole.WALL and not cs.is_in_group("nav_walkable"):
+				var bi := cs.get_world_bounds_info()
+				var sz: Vector3 = bi["size"]
+				var ctr: Vector3 = bi["center"]
+				var min_y := ctr.y - sz.y * 0.5
+				var max_y := ctr.y + sz.y * 0.5
+				var is_wall_like := (sz.y >= 2.2 or maxf(sz.x, sz.z) >= 5.0)
+				if not is_wall_like and min_y <= 1.0 and max_y >= 0.12 and sz.y >= 0.10:
+					var pad := 0.42
+					var hx := sz.x * 0.5 + pad
+					var hz := sz.z * 0.5 + pad
+					var verts := PackedVector3Array([
+						Vector3(ctr.x - hx, 0.0, ctr.z - hz),
+						Vector3(ctr.x + hx, 0.0, ctr.z - hz),
+						Vector3(ctr.x + hx, 0.0, ctr.z + hz),
+						Vector3(ctr.x - hx, 0.0, ctr.z + hz),
+					])
+					src.add_projected_obstruction(verts, -0.3, 2.4, true)
+					return
 		# Extract StaticBody3D collision shapes explicitly into source geometry
 		for ch in sb.get_children():
 			if ch is CollisionShape3D:

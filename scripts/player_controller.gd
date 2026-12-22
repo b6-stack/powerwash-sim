@@ -127,6 +127,9 @@ var _nav_repath_t: float = 0.0
 var _nav_escape_t: float = 0.0
 var _nav_escape_goal: Vector3 = Vector3.ZERO
 var _nav_escape_origin: Vector3 = Vector3.ZERO
+var _nav_escape_last_dir: Vector3 = Vector3.ZERO
+var _nav_escape_fail_count: int = 0
+var _nav_escape_sphere: SphereShape3D = null
 var _bot_last_move_dir: Vector3 = Vector3.ZERO
 
 # Rich behavioral demo recorder (user://bot_demo.jsonl, toggled via F9 or Pause Menu)
@@ -279,38 +282,45 @@ func _nav_steer_toward(goal_world: Vector3) -> Vector3:
 
 
 func _begin_nav_escape() -> void:
-	## 8-direction dual-height (ankle/shin + chest) open-space escape probe:
-	## catches low loungers, benches, pool decks/copings, cones AND full walls so the bot
-	## NEVER shoots rays over obstacles or loops pushing back into the same spot!
+	## 8-direction volumetric sphere-cast escape probe (matches real 0.35m player capsule!):
+	## catches thin lounger frames, bench corners, cones, pool lips AND walls with ZERO thin-ray blind spots.
+	## Tracks & bans the previous failed heading if a corner traps the bot twice in a row.
 	var space := get_world_3d().direct_space_state if get_world_3d() != null else null
+	if _nav_escape_sphere == null:
+		_nav_escape_sphere = SphereShape3D.new()
+		_nav_escape_sphere.radius = 0.36
 	var feet_y := maxf(0.0, global_position.y - 0.85)
-	var o_low := Vector3(global_position.x, feet_y + 0.28, global_position.z)   # catches loungers, benches, cones, pool edges
-	var o_mid := Vector3(global_position.x, feet_y + 1.05, global_position.z)   # catches walls, tables, dumpsters, overhangs
-	var best_dir := -_bot_last_move_dir if _bot_last_move_dir.length_squared() > 0.1 else Vector3.BACK
-	var best_score := -1.0
+	var o_mid := Vector3(global_position.x, feet_y + 0.56, global_position.z) # sweeps y=0.20..0.92m (EVERY prop!)
+	var o_hi := Vector3(global_position.x, feet_y + 1.15, global_position.z)  # sweeps y=0.79..1.51m (walls/tables)
+	var prev_failed := _nav_escape_last_dir if _nav_escape_fail_count > 0 else _bot_last_move_dir
+	var best_dir := -prev_failed if prev_failed.length_squared() > 0.1 else Vector3.BACK
+	var best_score := -1e9
 	if space != null:
 		for i in range(8):
 			var ang := (float(i) / 8.0) * TAU
 			var dir := Vector3(cos(ang), 0.0, sin(ang))
-			var rq1 := PhysicsRayQueryParameters3D.create(o_low, o_low + dir * 3.0)
-			rq1.collision_mask = 3
-			rq1.exclude = [get_rid()]
-			var h1 := space.intersect_ray(rq1)
-			var c1 := 3.0 if h1.is_empty() else o_low.distance_to(h1["position"])
-			var rq2 := PhysicsRayQueryParameters3D.create(o_mid, o_mid + dir * 3.0)
-			rq2.collision_mask = 3
-			rq2.exclude = [get_rid()]
-			var h2 := space.intersect_ray(rq2)
-			var c2 := 3.0 if h2.is_empty() else o_mid.distance_to(h2["position"])
+			var sq := PhysicsShapeQueryParameters3D.new()
+			sq.shape = _nav_escape_sphere
+			sq.collision_mask = 3
+			sq.exclude = [get_rid()]
+			sq.transform = Transform3D(Basis.IDENTITY, o_mid)
+			sq.motion = dir * 2.8
+			var m1 := space.cast_motion(sq)
+			var c1 := float(m1[0]) * 2.8 if m1.size() >= 1 else 2.8
+			sq.transform = Transform3D(Basis.IDENTITY, o_hi)
+			var m2 := space.cast_motion(sq)
+			var c2 := float(m2[0]) * 2.8 if m2.size() >= 1 else 2.8
 			var clear_d := minf(c1, c2)
-			# Strongly prefer directions with long clear run AND moving away from the stuck heading!
-			var away_bonus := 1.2 * maxf(0.0, -dir.dot(_bot_last_move_dir)) if _bot_last_move_dir.length_squared() > 0.1 else 0.0
-			var score := clear_d + away_bonus
-			if score > best_score and clear_d >= 0.90:
+			var away_bonus := 1.4 * maxf(0.0, -dir.dot(prev_failed)) if prev_failed.length_squared() > 0.1 else 0.0
+			var fail_pen := 4.0 if (prev_failed.length_squared() > 0.1 and dir.dot(prev_failed) > 0.55) else 0.0
+			var score := clear_d + away_bonus - fail_pen
+			if score > best_score:
 				best_score = score
 				best_dir = dir
+	_nav_escape_last_dir = best_dir
+	_nav_escape_fail_count += 1
 	_nav_escape_origin = global_position
-	_nav_escape_goal = global_position + best_dir * 2.4
+	_nav_escape_goal = global_position + best_dir * 2.6
 	_nav_escape_t = 1.65
 	_nav_path = PackedVector3Array()
 	_nav_path_idx = 0
@@ -1596,6 +1606,7 @@ func _step_bot(delta: float) -> void:
 		if esc_dist >= 1.45 or to_esc.length() <= 0.35:
 			_nav_escape_t = 0.0
 			_nav_repath_t = 0.0
+			_nav_escape_fail_count = 0
 		else:
 			move_vec = to_esc.normalized() * 0.96
 	elif _bot_strafe_t > 0.0:
@@ -1682,6 +1693,20 @@ func _step_bot(delta: float) -> void:
 					move_vec = -fwd_dir * 0.65
 
 	var pace_mult := _get_bot_profile().pace_multiplier
+	# Smooth shoulder-clearance deflection: if a corner grazes our shin/waist, curve around it cleanly!
+	if move_vec.length_squared() > 0.15 and space_mv != null and _nav_escape_t <= 0.0:
+		var md := Vector3(move_vec.x, 0.0, move_vec.z).normalized()
+		var feet_s := Vector3(global_position.x, maxf(0.0, global_position.y - 0.85) + 0.30, global_position.z)
+		var f_hit := space_mv.intersect_ray(PhysicsRayQueryParameters3D.create(feet_s, feet_s + md * 0.72, 3, [get_rid()]))
+		if not f_hit.is_empty():
+			var fn: Vector3 = f_hit["normal"]
+			fn.y = 0.0
+			if fn.length_squared() > 0.01:
+				fn = fn.normalized()
+				var side_l := Vector3(-md.z, 0.0, md.x)
+				var side_r := -side_l
+				var go_l := side_l if side_l.dot(fn) >= 0.0 else side_r
+				move_vec = (md * 0.25 + go_l * 0.95).normalized() * move_vec.length()
 	var target_v := move_vec * (move_speed * 0.88 * speed_mult * pace_mult)
 	var vel_blend := 1.0 - exp(-4.2 * delta)
 	_bot_vel = _bot_vel.lerp(target_v, vel_blend)

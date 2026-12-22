@@ -1041,6 +1041,7 @@ func _build_procedural_backyard(player_node: Node3D) -> void:
 					_spawn_urn_planter(self, pspot["pos"])
 
 	if player_node:
-		player_node.position = Vector3(0.0, 0.95, minf(south_z - 2.0, 9.2))
+		var safe_z := maxf(focal.z + 7.2, 10.8) if pm != "none" else 9.2
+		player_node.position = Vector3(0.0, 0.95, minf(south_z - 2.2, safe_z))
 		player_node.rotation.y = 0.0
 	_add_boundary_and_horizon(hw, -6.9, south_z, "backyard")
