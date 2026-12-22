@@ -134,6 +134,7 @@ var _bot_last_move_dir: Vector3 = Vector3.ZERO
 
 # Rich behavioral demo recorder (user://bot_demo.jsonl, toggled via F9 or Pause Menu)
 const DEMO_SAVE_PATH := "user://bot_demo.jsonl"
+const STUCK_TELEMETRY_PATH := "user://bot_stuck_telemetry.jsonl"
 var _demo_rec: bool = false
 var _demo_file: FileAccess = null
 var _demo_t: float = 0.0
@@ -320,9 +321,9 @@ func _begin_nav_escape() -> void:
 	_nav_escape_last_dir = best_dir
 	_nav_escape_fail_count += 1
 	# Hard loop breaker: if escaping fails 3 times in a row on the same target (e.g. tight outer corner post),
-	# defer the target cleanly instead of ping-ponging in a routing loop!
+	# tag & dump telemetry for testing, then defer the target cleanly instead of looping!
 	if _nav_escape_fail_count >= 3 and _bot_target != null and is_instance_valid(_bot_target):
-		_bot_defer_target(_bot_target)
+		_bot_defer_target(_bot_target, "escape_loop_3strikes")
 		_bot_target = null
 		_nav_escape_fail_count = 0
 		_nav_escape_t = 0.0
@@ -1534,7 +1535,7 @@ func _step_bot(delta: float) -> void:
 						_bot_ring[_bot_ring_goal_slot]["tried"] = true
 					_bot_view_stall_t = 0.0
 					if not _plan_next_ring_view(_bot_target):
-						_bot_defer_target(_bot_target)
+						_bot_defer_target(_bot_target, "transit_timeout")
 						_bot_target = null
 						_bot_stall_t = 0.0
 						set_spraying(false)
@@ -1556,14 +1557,14 @@ func _step_bot(delta: float) -> void:
 			set_spraying(false)
 			if not _plan_next_ring_view(_bot_target):
 				# No remaining dirty faces are visible right now — progressive defer so rest of level cleans first!
-				_bot_defer_target(_bot_target)
+				_bot_defer_target(_bot_target, "no_valid_ring_view")
 				_bot_target = null
 				_bot_stall_t = 0.0
 				return
 			if _bot_stall_t >= 5.5:
 				toggle_fan_orientation()
 	elif _bot_stall_t >= 12.0:
-		_bot_defer_target(_bot_target)
+		_bot_defer_target(_bot_target, "stall_timeout")
 		_bot_target = null
 		_bot_stall_t = 0.0
 		set_spraying(false)
@@ -1836,7 +1837,7 @@ func _step_bot(delta: float) -> void:
 					_bot_retarget_t = 0.0
 					if _bot_blocked_t > 1.85:
 						_bot_blocked_t = 0.0
-						_bot_defer_target(_bot_target)
+						_bot_defer_target(_bot_target, "blocked_huge_surface")
 						_bot_target = null
 						_bot_stall_t = 0.0
 						set_spraying(false)
@@ -2079,13 +2080,74 @@ func _build_ring_arc_path(from_slot: int, to_slot: int) -> Array[int]:
 	return [to_slot]
 
 
-func _bot_defer_target(surf: CleanableSurface) -> void:
+func _bot_defer_target(surf: CleanableSurface, reason: String = "deferred") -> void:
 	if surf == null or not is_instance_valid(surf):
 		return
 	var id := surf.get_instance_id()
 	var cnt := int(_bot_skip_count.get(id, 0)) + 1
 	_bot_skip_count[id] = cnt
 	_bot_skip[id] = 90.0 if cnt == 1 else (240.0 if cnt == 2 else 900.0)
+	_tag_and_dump_stuck_telemetry(surf, reason, cnt)
+
+
+func _tag_and_dump_stuck_telemetry(surf: CleanableSurface, reason: String, defer_count: int) -> void:
+	## Tags any deferred/looping object for testing and appends a JSONL snapshot to user://bot_stuck_telemetry.jsonl
+	## so problematic props, corners, and nav loops can be reproduced deterministically.
+	if not surf.is_in_group("bot_stuck_tagged"):
+		surf.add_to_group("bot_stuck_tagged")
+	surf.set_meta("bot_stuck_reason", reason)
+	surf.set_meta("bot_stuck_count", defer_count)
+
+	var pf_id := ""
+	var p: Node = surf.get_parent()
+	while p != null:
+		if p is CleanablePrefab:
+			pf_id = (p as CleanablePrefab).prefab_id
+			break
+		p = p.get_parent()
+
+	var bi := surf.get_world_bounds_info()
+	var obj_pos: Vector3 = bi["center"]
+	var obj_sz: Vector3 = bi["size"]
+	var gs = get_node_or_null("/root/GameState")
+	var rec := {
+		"ts": Time.get_datetime_string_from_system(true),
+		"version": str(gs.APP_VERSION) if gs else "",
+		"theme": str(gs.proc_theme) if gs else "",
+		"seed": int(gs.proc_seed) if gs else 0,
+		"scale": float(gs.proc_scale) if gs else 1.0,
+		"pool_mode": str(gs.proc_pool_mode) if gs else "",
+		"profile": _get_bot_profile().id,
+		"reason": reason,
+		"defer_count": defer_count,
+		"surface_title": surf.surface_title,
+		"prefab_id": pf_id,
+		"bot_role": surf.bot_role,
+		"clean_ratio": snappedf(surf.get_clean_ratio(), 0.001),
+		"completion_threshold": snappedf(surf.completion_threshold, 0.01),
+		"obj_pos": [snappedf(obj_pos.x, 0.01), snappedf(obj_pos.y, 0.01), snappedf(obj_pos.z, 0.01)],
+		"obj_size": [snappedf(obj_sz.x, 0.01), snappedf(obj_sz.y, 0.01), snappedf(obj_sz.z, 0.01)],
+		"bot_pos": [snappedf(global_position.x, 0.01), snappedf(global_position.y, 0.01), snappedf(global_position.z, 0.01)],
+		"bot_target_pos": [snappedf(_bot_target_pos.x, 0.01), snappedf(_bot_target_pos.y, 0.01), snappedf(_bot_target_pos.z, 0.01)],
+		"bot_yaw_deg": snappedf(rad_to_deg(_yaw), 0.1),
+		"nozzle_idx": _nozzle_idx,
+		"fan_vertical": _fan_vertical,
+		"ring_valid_count": _bot_ring_valid_count,
+		"ring_goal_slot": _bot_ring_goal_slot,
+		"wand_blocked": _wand_blocked,
+		"nav_escape_fail_count": _nav_escape_fail_count,
+		"nav_escape_last_dir": [snappedf(_nav_escape_last_dir.x, 0.01), snappedf(_nav_escape_last_dir.y, 0.01), snappedf(_nav_escape_last_dir.z, 0.01)],
+	}
+	var line := JSON.stringify(rec)
+	print("[BOT STUCK] %s | %s (%.1f%%) prefab=%s pos=%s bot=%s defer#%d" % [
+		reason, surf.surface_title, surf.get_clean_ratio() * 100.0, pf_id if pf_id != "" else "inline",
+		str(rec["obj_pos"]), str(rec["bot_pos"]), defer_count
+	])
+	var f := FileAccess.open(STUCK_TELEMETRY_PATH, FileAccess.READ_WRITE if FileAccess.file_exists(STUCK_TELEMETRY_PATH) else FileAccess.WRITE)
+	if f != null:
+		f.seek_end()
+		f.store_line(line)
+		f.close()
 
 
 func _bot_is_floor_surface(s: CleanableSurface, sz: Vector3) -> bool:
