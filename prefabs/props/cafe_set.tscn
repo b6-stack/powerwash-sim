@@ -61,10 +61,10 @@ cyl_segments = 16
 bot_role = 4
 
 [node name="ChairL" parent="." instance=ExtResource("3_chair")]
-transform = Transform3D(0, 0, -1, 0, 1, 0, 1, 0, 0, -0.96, 0, 0)
+transform = Transform3D(0, 0, 1, 0, 1, 0, -1, 0, 0, -0.88, 0, 0)
 
 [node name="ChairR" parent="." instance=ExtResource("3_chair")]
-transform = Transform3D(0, 0, 1, 0, 1, 0, -1, 0, 0, 0.96, 0, 0)
+transform = Transform3D(0, 0, -1, 0, 1, 0, 1, 0, 0, 0.88, 0, 0)
 
 [node name="ApproachAnchors" type="Node3D" parent="."]
 

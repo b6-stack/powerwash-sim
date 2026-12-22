@@ -81,13 +81,39 @@ func generate(theme: String, seed_val: int, density: float, dirt_level: float, p
 			_build_procedural_backyard(player_node)
 
 
-func _reserve(cx: float, cz: float, hw: float, hd: float) -> bool:
-	var r := Rect2(cx - hw, cz - hd, hw * 2.0, hd * 2.0)
+func _reserve(cx: float, cz: float, hw: float, hd: float, pad: float = 0.0) -> bool:
+	var check := Rect2(cx - (hw + pad), cz - (hd + pad), (hw + pad) * 2.0, (hd + pad) * 2.0)
 	for o in _occupied:
-		if o.intersects(r):
+		if o.intersects(check):
 			return false
-	_occupied.append(r)
+	_occupied.append(Rect2(cx - hw, cz - hd, hw * 2.0, hd * 2.0))
 	return true
+
+
+func _mark_occupied(cx: float, cz: float, hw: float, hd: float) -> void:
+	_occupied.append(Rect2(cx - hw, cz - hd, hw * 2.0, hd * 2.0))
+
+
+func _reserve_rect(x0: float, z0: float, x1: float, z1: float) -> void:
+	_occupied.append(Rect2(minf(x0, x1), minf(z0, z1), absf(x1 - x0), absf(z1 - z0)))
+
+
+func _reserve_entry_apron(door_z: float, half_w: float = 2.2, depth: float = 2.8) -> void:
+	_reserve_rect(-half_w, door_z, half_w, door_z + depth)
+
+
+func _yaw_toward(from_pos: Vector3, target_pos: Vector3) -> float:
+	# Chair/bench prefabs face local +Z (backrest is at -Z).
+	return rad_to_deg(atan2(target_pos.x - from_pos.x, target_pos.z - from_pos.z))
+
+
+func _find_open_spot(x_min: float, x_max: float, z_min: float, z_max: float, hw: float, hd: float, pad: float = 0.75, tries: int = 16) -> Dictionary:
+	for _t in range(tries):
+		var sx := _rng.randf_range(x_min, x_max)
+		var sz := _rng.randf_range(z_min, z_max)
+		if _reserve(sx, sz, hw, hd, pad):
+			return {"ok": true, "pos": Vector3(sx, 0.0, sz)}
+	return {"ok": false, "pos": Vector3.ZERO}
 
 
 func _add_part(
@@ -208,6 +234,7 @@ func _spawn_safety_cone(parent: Node3D, pos: Vector3) -> void:
 	var grp := PREFAB_SAFETY_CONE.instantiate() as Node3D
 	grp.position = pos
 	parent.add_child(grp)
+	_mark_occupied(pos.x, pos.z, 0.25, 0.25)
 
 
 func _spawn_barricade(parent: Node3D, pos: Vector3, yaw: float = 0.0) -> void:
@@ -215,6 +242,7 @@ func _spawn_barricade(parent: Node3D, pos: Vector3, yaw: float = 0.0) -> void:
 	grp.position = pos
 	grp.rotation_degrees.y = yaw
 	parent.add_child(grp)
+	_mark_occupied(pos.x, pos.z, 0.90, 0.35)
 
 
 func _spawn_bollard(parent: Node3D, pos: Vector3, col: Color = METAL) -> void:
@@ -224,6 +252,7 @@ func _spawn_bollard(parent: Node3D, pos: Vector3, col: Color = METAL) -> void:
 	var post := grp.find_child("Post", false, false) as CleanableSurface
 	if post != null:
 		post.clean_color = col
+	_mark_occupied(pos.x, pos.z, 0.25, 0.25)
 
 
 const PREFAB_LAMP_POST := preload("res://prefabs/props/lamp_post.tscn")
@@ -237,15 +266,18 @@ func _spawn_lamp_post(parent: Node3D, pos: Vector3) -> void:
 	grp.position = pos
 	parent.add_child(grp)
 	_add_omni(grp, Vector3(0, 2.52, 0), Color(1.0, 0.86, 0.62), 1.4, 7.0)
+	_mark_occupied(pos.x, pos.z, 0.35, 0.35)
 
 
-func _spawn_cafe_set(parent: Node3D, pos: Vector3, umbrella_col: Color, with_umbrella: bool = true) -> void:
+func _spawn_cafe_set(parent: Node3D, pos: Vector3, umbrella_col: Color, with_umbrella: bool = true, yaw: float = 0.0) -> void:
 	var grp := PREFAB_CAFE_SET.instantiate() as Node3D
 	grp.position = pos
+	grp.rotation_degrees.y = yaw
 	parent.add_child(grp)
 	if with_umbrella:
 		_add_part(grp, "Umbrella Pole", Vector3(0, 1.68, 0), Vector3.ZERO, WOOD_DARK, 3, 2, 32, 0.0, 4, 0.02, [0.028, 0.028, 1.80, 10])
 		_add_part(grp, "Umbrella Canopy", Vector3(0, 2.28, 0), Vector3.ZERO, umbrella_col, 0, 5, 72, 0.0, 4, 0.02, [], [UMBRELLA_PROFILE, 8])
+	_mark_occupied(pos.x, pos.z, 1.25, 0.75)
 
 
 func _spawn_urn_planter(parent: Node3D, pos: Vector3, bush_col: Color = FOLIAGE) -> void:
@@ -255,6 +287,7 @@ func _spawn_urn_planter(parent: Node3D, pos: Vector3, bush_col: Color = FOLIAGE)
 	var shrub := grp.find_child("Shrub", false, false) as CleanableSurface
 	if shrub != null:
 		shrub.clean_color = bush_col
+	_mark_occupied(pos.x, pos.z, 0.55, 0.55)
 
 
 func _spawn_bench(parent: Node3D, pos: Vector3, yaw: float = 0.0) -> void:
@@ -262,6 +295,17 @@ func _spawn_bench(parent: Node3D, pos: Vector3, yaw: float = 0.0) -> void:
 	grp.position = pos
 	grp.rotation_degrees.y = yaw
 	parent.add_child(grp)
+	var ang := deg_to_rad(yaw)
+	var hw := absf(cos(ang)) * 0.98 + absf(sin(ang)) * 0.40
+	var hd := absf(sin(ang)) * 0.98 + absf(cos(ang)) * 0.40
+	_mark_occupied(pos.x, pos.z, hw, hd)
+
+
+func _spawn_bench_with_bin(parent: Node3D, pos: Vector3, yaw: float = 0.0, bin_col: Color = METAL) -> void:
+	## Common-sense seating set: pairs a trash bin neatly beside the right end of a bench.
+	_spawn_bench(parent, pos, yaw)
+	var right_dir := Vector3(cos(deg_to_rad(yaw)), 0.0, -sin(deg_to_rad(yaw)))
+	_spawn_trash_bin(parent, pos + right_dir * 1.68, bin_col)
 
 
 func _spawn_trash_bin(parent: Node3D, pos: Vector3, col: Color = METAL) -> void:
@@ -272,6 +316,7 @@ func _spawn_trash_bin(parent: Node3D, pos: Vector3, col: Color = METAL) -> void:
 		var part := grp.find_child(n, false, false) as CleanableSurface
 		if part != null:
 			part.clean_color = col
+	_mark_occupied(pos.x, pos.z, 0.40, 0.40)
 
 
 func _spawn_drain_strip(parent: Node3D, pos: Vector3, length: float, segs: int, along_z: bool = false) -> void:
@@ -381,9 +426,10 @@ func _spawn_inground_pool(parent: Node3D, pos: Vector3) -> void:
 	p.name = "InGroundPool"
 	p.position = pos
 	parent.add_child(p)
-	_reserve(pos.x, pos.z, 4.4, 3.2)
+	# Reserve full pool deck AND south patio lounger strip so nothing spawns inches from loungers!
+	_reserve_rect(pos.x - 4.5, pos.z - 3.3, pos.x + 4.5, pos.z + 5.4)
 
-	# Stainless steel pool ladder (mounted cleanly at east pool edge) & poolside loungers on patio
+	# Stainless steel pool ladder (mounted cleanly at east pool edge) & poolside loungers facing the pool!
 	var pw := 6.2
 	var pd := 4.0
 	var lx := pw * 0.5 - 0.38
@@ -393,8 +439,9 @@ func _spawn_inground_pool(parent: Node3D, pos: Vector3) -> void:
 		_add_part(p, "Pool Ladder Drop", Vector3(lx - 0.16, 0.52, lz), Vector3.ZERO, METAL_LIGHT, 5, 2, 28, 0.0, 4, 0.02, [0.026, 0.026, 0.82, 10])
 	for ry in [0.24, 0.48]:
 		_add_part(p, "Pool Ladder Rung", Vector3(lx - 0.16, ry, 0), Vector3(0.08, 0.03, 0.52), METAL_LIGHT, 5, 3, 24, 0.008)
-	_spawn_pool_lounger(p, Vector3(-1.5, 0.0, pd * 0.5 + 2.15), 180)
-	_spawn_pool_lounger(p, Vector3(0.4, 0.0, pd * 0.5 + 2.15), 180)
+	# Loungers sit cleanly on patio facing north toward pool (headrest south = yaw 0)
+	_spawn_pool_lounger(p, Vector3(-1.5, 0.0, pd * 0.5 + 2.15), 0)
+	_spawn_pool_lounger(p, Vector3(0.4, 0.0, pd * 0.5 + 2.15), 0)
 
 
 func _spawn_aboveground_pool(parent: Node3D, pos: Vector3) -> void:
@@ -519,6 +566,8 @@ func _build_office_courtyard(player_node: Node3D) -> void:
 		_add_part(br, "Bike Loop R", Vector3(0.22, 0.38, bz), Vector3.ZERO, METAL_LIGHT, 5, 2, 24, 0.0, 4, 0.02, [0.026, 0.026, 0.72, 8])
 		_add_part(br, "Bike Loop Top", Vector3(0, 0.74, bz), Vector3(0.50, 0.052, 0.052), METAL_LIGHT, 5, 3, 24, 0.01)
 
+	# Keep front lobby doorway clear & place benches facing inward toward the fountain!
+	_reserve_entry_apron(fz, 2.3, 3.0)
 	# Fixed bollards + lamp posts
 	for bx in [-3.2, -1.6, 1.6, 3.2]:
 		_spawn_bollard(self, Vector3(bx, 0, -1.5))
@@ -527,9 +576,9 @@ func _build_office_courtyard(player_node: Node3D) -> void:
 	_spawn_urn_planter(self, Vector3(-3.8, 0, -2.5))
 	_spawn_urn_planter(self, Vector3(3.8, 0, -2.5))
 	_spawn_trash_bin(self, Vector3(-5.9, 0, 5.8), accent_col)
-	_spawn_trash_bin(self, Vector3(-5.1, 0, 5.8), Color(0.24, 0.52, 0.34))
-	_spawn_bench(self, Vector3(-4.2, 0, 4.2), 90)
-	_spawn_bench(self, Vector3(4.2, 0, 4.2), -90)
+	_spawn_trash_bin(self, Vector3(-5.0, 0, 5.8), Color(0.24, 0.52, 0.34))
+	_spawn_bench(self, Vector3(-4.2, 0, 4.2), _yaw_toward(Vector3(-4.2, 0, 4.2), Vector3(0, 0, 1.6)))
+	_spawn_bench(self, Vector3(4.2, 0, 4.2), _yaw_toward(Vector3(4.2, 0, 4.2), Vector3(0, 0, 1.6)))
 
 	# Optional decorative pool/spa in large office plazas
 	if _pool_mode == "inground" or _pool_mode == "both":
@@ -539,20 +588,18 @@ func _build_office_courtyard(player_node: Node3D) -> void:
 	elif _pool_mode == "jacuzzi":
 		_spawn_jacuzzi(self, Vector3(minf(hw - 3.0, 4.8), 0, minf(south_z - 3.2, 6.4)))
 
-	# Procedural / Density-scaled Cafe Sets & Extra Planters
+	# Procedural Cafe Sets with generous walkway clearance (>= 0.85m gap between furniture sets!)
 	var num_cafes := maxi(2, int(round(3.0 * _density * _scale * 0.75)))
 	for _i in range(num_cafes):
-		var sx := _rng.randf_range(-hw + 2.2, hw - 2.2)
-		var sz := _rng.randf_range(-0.5, south_z - 2.2)
-		if _reserve(sx, sz, 1.35, 1.1):
-			_spawn_cafe_set(self, Vector3(sx, 0, sz), accent_col.lightened(0.25), true)
+		var spot := _find_open_spot(-hw + 2.4, hw - 2.4, -0.5, south_z - 2.4, 1.35, 0.90, 0.85, 18)
+		if bool(spot["ok"]):
+			_spawn_cafe_set(self, spot["pos"], accent_col.lightened(0.25), true)
 
 	var extra_planters := int(round(4.0 * _density * _scale * 0.8))
 	for _i in range(extra_planters):
-		var px := _rng.randf_range(-hw + 1.4, hw - 1.4)
-		var pz := _rng.randf_range(-1.0, south_z - 1.6)
-		if _reserve(px, pz, 0.75, 0.75):
-			_spawn_urn_planter(self, Vector3(px, 0, pz))
+		var pspot := _find_open_spot(-hw + 1.5, hw - 1.5, -1.0, south_z - 1.6, 0.65, 0.65, 0.70, 14)
+		if bool(pspot["ok"]):
+			_spawn_urn_planter(self, pspot["pos"])
 
 	if player_node:
 		player_node.position = Vector3(0.0, 0.95, minf(south_z - 2.0, 7.6))
@@ -763,6 +810,8 @@ func _build_restaurant_exterior(player_node: Node3D) -> void:
 		_add_part(ht, "Heater Pole", Vector3(0, 1.38, 0), Vector3.ZERO, METAL_LIGHT, 5, 2, 32, 0.0, 4, 0.02, [0.04, 0.04, 1.15, 10])
 		_add_part(ht, "Heater Reflector", Vector3(0, 2.02, 0), Vector3.ZERO, METAL_LIGHT, 5, 5, 48, 0.0, 4, 0.02, [], [HEATER_DOME, 14])
 
+	# Keep bistro doorway clear & give every bistro set comfortable aisle clearance!
+	_reserve_entry_apron(fz, 2.0, 2.4)
 	_spawn_urn_planter(self, Vector3(-2.1, 0, -2.0))
 	_spawn_urn_planter(self, Vector3(2.1, 0, -2.0))
 	_spawn_trash_bin(self, Vector3(5.6, 0, 5.8), awning_a)
@@ -770,11 +819,11 @@ func _build_restaurant_exterior(player_node: Node3D) -> void:
 	_spawn_lamp_post(self, Vector3(5.8, 0, -1.2))
 
 	# Density-scaled Bistro Sets
-	var spots := [Vector3(-3.4, 0, 2.2), Vector3(0.0, 0, 2.6), Vector3(3.4, 0, 2.2), Vector3(-2.4, 0, 5.2), Vector3(2.6, 0, 5.2)]
+	var spots := [Vector3(-3.8, 0, 2.4), Vector3(0.0, 0, 2.8), Vector3(3.8, 0, 2.4), Vector3(-2.8, 0, 5.8), Vector3(2.8, 0, 5.8)]
 	var count := clampi(int(round(3.5 * _density)), 2, spots.size())
 	for i in range(count):
-		var sp: Vector3 = spots[i] + Vector3(_rng.randf_range(-0.25, 0.25), 0, _rng.randf_range(-0.25, 0.25))
-		if _reserve(sp.x, sp.z, 1.1, 0.85):
+		var sp: Vector3 = spots[i] + Vector3(_rng.randf_range(-0.20, 0.20), 0, _rng.randf_range(-0.20, 0.20))
+		if _reserve(sp.x, sp.z, 1.30, 0.85, 0.55):
 			_spawn_cafe_set(self, sp, awning_a if (i % 2 == 0) else awning_b, true)
 
 	if player_node:
@@ -845,36 +894,48 @@ func _build_procedural_backyard(player_node: Node3D) -> void:
 	sbay.scale = Vector3(maxf(0.5, (fw - 0.56) / 4.0), 1.0, 1.0)
 	add_child(sbay)
 
-	# Choose Pool & Jacuzzi layout
+	# Keep patio doors clear & place pool/spa first so seating sets face the focal point cleanly!
+	_reserve_entry_apron(-3.0, 2.4, 2.8)
 	var pm := _pool_mode
 	if pm == "auto":
 		var choices := ["inground", "aboveground", "jacuzzi", "both"]
 		pm = choices[_rng.randi_range(0, choices.size() - 1)]
 
+	var focal := Vector3(0, 0, center_z - 0.5)
 	if pm == "inground":
-		_spawn_inground_pool(self, Vector3(0, 0, minf(center_z - 0.5, 3.6)))
+		focal = Vector3(0, 0, minf(center_z - 0.5, 3.6))
+		_spawn_inground_pool(self, focal)
 	elif pm == "aboveground":
-		_spawn_aboveground_pool(self, Vector3(0, 0, minf(center_z - 0.5, 3.4)))
+		focal = Vector3(0, 0, minf(center_z - 0.5, 3.4))
+		_spawn_aboveground_pool(self, focal)
 	elif pm == "jacuzzi":
-		_spawn_jacuzzi(self, Vector3(0, 0, minf(center_z - 0.8, 2.8)))
+		focal = Vector3(0, 0, minf(center_z - 0.8, 2.8))
+		_spawn_jacuzzi(self, focal)
 	elif pm == "both":
-		_spawn_inground_pool(self, Vector3(-1.4, 0, minf(center_z - 0.5, 4.2)))
+		focal = Vector3(-1.4, 0, minf(center_z - 0.5, 4.2))
+		_spawn_inground_pool(self, focal)
 		_spawn_jacuzzi(self, Vector3(minf(hw - 3.2, 6.2), 0, 1.8))
 
 	_spawn_urn_planter(self, Vector3(-3.6, 0, -1.6))
 	_spawn_urn_planter(self, Vector3(3.6, 0, -1.6))
 
-	var props_count := clampi(int(round(7.0 * _density * _scale * 0.8)), 4, 16)
+	# Common-sense associated backyard sets with generous walkway clearance (>= 0.85m!)
+	var props_count := clampi(int(round(6.0 * _density * _scale * 0.8)), 3, 12)
 	for i in range(props_count):
-		var px := _rng.randf_range(-hw + 1.8, hw - 1.8)
-		var pz := _rng.randf_range(-0.6, south_z - 1.8)
-		if not _reserve(px, pz, 1.25, 1.05):
-			continue
-		match i % 4:
-			0: _spawn_cafe_set(self, Vector3(px, 0, pz), Color(0.86, 0.78, 0.62), true)
-			1: _spawn_bench(self, Vector3(px, 0, pz), _rng.randf_range(-30, 30) + 180.0)
-			2: _spawn_urn_planter(self, Vector3(px, 0, pz))
-			3: _spawn_trash_bin(self, Vector3(px, 0, pz))
+		match i % 3:
+			0:
+				var cspot := _find_open_spot(-hw + 2.4, hw - 2.4, -0.2, south_z - 2.4, 1.35, 0.90, 0.90, 18)
+				if bool(cspot["ok"]):
+					_spawn_cafe_set(self, cspot["pos"], Color(0.86, 0.78, 0.62), true)
+			1:
+				var bspot := _find_open_spot(-hw + 2.2, hw - 2.6, 0.0, south_z - 2.2, 1.55, 0.75, 0.85, 18)
+				if bool(bspot["ok"]):
+					var bp: Vector3 = bspot["pos"]
+					_spawn_bench_with_bin(self, bp, _yaw_toward(bp, focal), METAL)
+			2:
+				var pspot := _find_open_spot(-hw + 1.6, hw - 1.6, -0.6, south_z - 1.8, 0.65, 0.65, 0.75, 14)
+				if bool(pspot["ok"]):
+					_spawn_urn_planter(self, pspot["pos"])
 
 	if player_node:
 		player_node.position = Vector3(0.0, 0.95, minf(south_z - 2.0, 9.2))
