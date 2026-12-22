@@ -55,7 +55,7 @@ func generate(theme: String, seed_val: int, density: float, dirt_level: float, p
 	_rng.seed = seed_val
 	_density = clampf(density, 0.5, 1.6)
 	_dirt_mult = clampf(dirt_level, 0.5, 1.6)
-	_scale = clampf(size_mult, 1.0, 2.2)
+	_scale = clampf(size_mult, 1.2, 2.8)
 	_pool_mode = pool_mode
 	# Only seed initial sludge on explicit "Thick Sludge" mode (>1.2); normal/dusty levels clean crisply!
 	_init_thickness = clampf((_dirt_mult - 1.15) * 0.9, 0.0, 0.45) if _dirt_mult > 1.15 else 0.0
@@ -493,13 +493,33 @@ func _spawn_jacuzzi(parent: Node3D, pos: Vector3) -> void:
 
 # ─── Theme 1: Office Courtyard Plaza ──────────────────────────────────────────
 
+func _spawn_tiled_floor(base_title: String, center_z: float, fw: float, fd: float, clean_col: Color, style: int, uv_scale: float) -> void:
+	## Splits large flat ground areas into flush, bite-sized cleanable slabs (~8m each)
+	## so mask resolution stays razor-sharp, sections chime off cleanly one-by-one,
+	## and the bot never ping-pongs 24m across a single giant plane!
+	var cols := clampi(int(round(fw / 8.0)), 2, 4)
+	var rows := clampi(int(round(fd / 8.0)), 2, 4)
+	var tw := fw / float(cols)
+	var td := fd / float(rows)
+	var z0 := center_z - fd * 0.5
+	var x0 := -fw * 0.5
+	for r in range(rows):
+		for c in range(cols):
+			var pm := PlaneMesh.new()
+			pm.size = Vector2(tw, td)
+			var pos := Vector3(x0 + (float(c) + 0.5) * tw, 0.0, z0 + (float(r) + 0.5) * td)
+			var tile_name := "%s %d-%d" % [base_title, r + 1, c + 1]
+			var node := _add_part(self, tile_name, pos, Vector3.ZERO, clean_col, style, 0, 96, 0.0, 4, 0.02, [], [], false, Vector3.ZERO, uv_scale, pm)
+			node.set("bot_role", CleanableSurface.BotRole.FLOOR)
+			node.set("category_tags", PackedStringArray(["floors"]))
+			node.add_to_group("nav_walkable")
+
+
 func _build_office_courtyard(player_node: Node3D) -> void:
 	var fw := 15.0 * _scale
 	var fd := 13.0 * _scale
-	var floor_pm := PlaneMesh.new()
-	floor_pm.size = Vector2(fw, fd)
 	var center_z := -4.0 + fd * 0.5
-	_add_part(self, "Plaza Tiles", Vector3(0, 0, center_z), Vector3.ZERO, Color(0.76, 0.78, 0.80), 1, 0, 160, 0.0, 4, 0.02, [], [], false, Vector3.ZERO, 1.5, floor_pm)
+	_spawn_tiled_floor("Plaza Tile", center_z, fw, fd, Color(0.76, 0.78, 0.80), 1, 1.5)
 
 	# Modern concrete + glass office facade at z = -4.0
 	var fz := -4.0
@@ -626,13 +646,12 @@ func _build_office_courtyard(player_node: Node3D) -> void:
 
 func _build_city_alley(player_node: Node3D) -> void:
 	var alley_len := 16.0 * _scale
+	var alley_w := 9.2
 	var half_len := alley_len * 0.5
 	var center_z := 1.0
 	var north_z := center_z - half_len
 	var south_z := center_z + half_len
-	var floor_pm := PlaneMesh.new()
-	floor_pm.size = Vector2(9.2, alley_len)
-	_add_part(self, "Alley Asphalt", Vector3(0, 0, center_z), Vector3.ZERO, Color(0.42, 0.43, 0.45), 4, 0, 160, 0.0, 4, 0.02, [], [], false, Vector3.ZERO, 1.8, floor_pm)
+	_spawn_tiled_floor("Alley Asphalt", center_z, alley_w, alley_len, Color(0.42, 0.43, 0.45), 4, 1.8)
 	_spawn_drain_strip(self, Vector3(0, 0.025, center_z), alley_len - 4.0, maxi(6, int(round(alley_len * 0.45))), true)
 
 	# Tall Brick Alley Walls flanking both sides
@@ -738,9 +757,7 @@ func _build_restaurant_exterior(player_node: Node3D) -> void:
 	var fz := -3.2
 	var south_z := fz + fd
 	var center_z := fz + fd * 0.5
-	var floor_pm := PlaneMesh.new()
-	floor_pm.size = Vector2(fw, fd)
-	_add_part(self, "Bistro Patio Tiles", Vector3(0, 0, center_z), Vector3.ZERO, Color(0.80, 0.72, 0.64), 1, 0, 160, 0.0, 4, 0.02, [], [], false, Vector3.ZERO, 2.0, floor_pm)
+	_spawn_tiled_floor("Bistro Tile", center_z, fw, fd, Color(0.80, 0.72, 0.64), 1, 2.0)
 
 	var awning_a := Color(0.68, 0.18, 0.20) if _rng.randf() < 0.5 else Color(0.16, 0.42, 0.28)
 	var awning_b := Color(0.95, 0.92, 0.86)
@@ -856,10 +873,7 @@ func _build_procedural_backyard(player_node: Node3D) -> void:
 	var hw := fw * 0.5
 	var south_z := -3.0 + fd
 	var center_z := -3.0 + fd * 0.5
-
-	var floor_pm := PlaneMesh.new()
-	floor_pm.size = Vector2(fw, fd)
-	_add_part(self, "Estate Patio Tiles", Vector3(0, 0, center_z), Vector3.ZERO, Color(0.80, 0.76, 0.70), 1, 0, 160, 0.0, 4, 0.02, [], [], false, Vector3.ZERO, 1.8, floor_pm)
+	_spawn_tiled_floor("Estate Tile", center_z, fw, fd, Color(0.80, 0.76, 0.70), 1, 1.8)
 
 	var siding := Color(0.76, 0.84, 0.88).lerp(Color(0.88, 0.84, 0.74), _rng.randf())
 	_add_part(self, "House Wall L", Vector3(-4.7, 1.65, -3.0), Vector3(4.6, 3.3, 0.30), siding, 7, 1, 80)

@@ -293,9 +293,9 @@ func _build_procedural_tab() -> void:
 	form.add_child(_mk_label("Level Size:"))
 	_size_opt = OptionButton.new()
 	_size_opt.custom_minimum_size = Vector2(300, 42)
-	for sz in ["Compact (1.0x)", "Large (1.5x)", "Huge (2.0x — Double!)"]:
+	for sz in ["Regular (1.5x)", "Large (2.0x)", "Huge (2.6x — Estate!)"]:
 		_size_opt.add_item(sz)
-	_size_opt.selected = 2
+	_size_opt.selected = 0
 	form.add_child(_size_opt)
 
 	form.add_child(_mk_label("Pool / Jacuzzi:"))
@@ -664,7 +664,7 @@ func _mk_label(txt: String) -> Label:
 
 func _on_generate_pressed() -> void:
 	var themes := ["random", "office_courtyard", "city_alley", "restaurant_exterior", "backyard"]
-	var scales := [1.0, 1.5, 2.0]
+	var scales := [1.5, 2.0, 2.6]
 	var pools := ["auto", "inground", "aboveground", "jacuzzi", "both", "none"]
 	var densities := [0.6, 1.0, 1.45]
 	var dirts := [0.6, 1.0, 1.45]

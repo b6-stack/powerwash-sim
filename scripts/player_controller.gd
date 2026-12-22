@@ -279,29 +279,38 @@ func _nav_steer_toward(goal_world: Vector3) -> Vector3:
 
 
 func _begin_nav_escape() -> void:
-	## 8-direction open-space escape probe: backs ALL the way out of V-pockets (e.g. lounger + pool)
-	## into open floor before allowing the NavMesh to plot a fresh path around the obstacle.
+	## 8-direction dual-height (ankle/shin + chest) open-space escape probe:
+	## catches low loungers, benches, pool decks/copings, cones AND full walls so the bot
+	## NEVER shoots rays over obstacles or loops pushing back into the same spot!
 	var space := get_world_3d().direct_space_state if get_world_3d() != null else null
-	var origin := global_position + Vector3(0.0, 0.65, 0.0)
+	var feet_y := maxf(0.0, global_position.y - 0.85)
+	var o_low := Vector3(global_position.x, feet_y + 0.28, global_position.z)   # catches loungers, benches, cones, pool edges
+	var o_mid := Vector3(global_position.x, feet_y + 1.05, global_position.z)   # catches walls, tables, dumpsters, overhangs
 	var best_dir := -_bot_last_move_dir if _bot_last_move_dir.length_squared() > 0.1 else Vector3.BACK
 	var best_score := -1.0
 	if space != null:
 		for i in range(8):
 			var ang := (float(i) / 8.0) * TAU
 			var dir := Vector3(cos(ang), 0.0, sin(ang))
-			var rq := PhysicsRayQueryParameters3D.create(origin, origin + dir * 3.0)
-			rq.collision_mask = 3
-			rq.exclude = [get_rid()]
-			var hit := space.intersect_ray(rq)
-			var clear_d := 3.0 if hit.is_empty() else origin.distance_to(hit["position"])
-			# Prefer directions with long clear run AND moving away from the stuck heading!
-			var away_bonus := 0.85 * maxf(0.0, -dir.dot(_bot_last_move_dir)) if _bot_last_move_dir.length_squared() > 0.1 else 0.0
+			var rq1 := PhysicsRayQueryParameters3D.create(o_low, o_low + dir * 3.0)
+			rq1.collision_mask = 3
+			rq1.exclude = [get_rid()]
+			var h1 := space.intersect_ray(rq1)
+			var c1 := 3.0 if h1.is_empty() else o_low.distance_to(h1["position"])
+			var rq2 := PhysicsRayQueryParameters3D.create(o_mid, o_mid + dir * 3.0)
+			rq2.collision_mask = 3
+			rq2.exclude = [get_rid()]
+			var h2 := space.intersect_ray(rq2)
+			var c2 := 3.0 if h2.is_empty() else o_mid.distance_to(h2["position"])
+			var clear_d := minf(c1, c2)
+			# Strongly prefer directions with long clear run AND moving away from the stuck heading!
+			var away_bonus := 1.2 * maxf(0.0, -dir.dot(_bot_last_move_dir)) if _bot_last_move_dir.length_squared() > 0.1 else 0.0
 			var score := clear_d + away_bonus
-			if score > best_score and clear_d >= 0.85:
+			if score > best_score and clear_d >= 0.90:
 				best_score = score
 				best_dir = dir
 	_nav_escape_origin = global_position
-	_nav_escape_goal = global_position + best_dir * 2.2
+	_nav_escape_goal = global_position + best_dir * 2.4
 	_nav_escape_t = 1.65
 	_nav_path = PackedVector3Array()
 	_nav_path_idx = 0
@@ -1596,7 +1605,7 @@ func _step_bot(delta: float) -> void:
 		var cand_str := (sdir * 0.9 - fdir * 0.15).normalized()
 		# Do not ram sideways into walls or neighboring props during a strafe detour
 		if space_mv != null:
-			var sq_st := PhysicsRayQueryParameters3D.create(global_position + Vector3(0, 0.6, 0), global_position + Vector3(0, 0.6, 0) + cand_str * 0.85)
+			var sq_st := PhysicsRayQueryParameters3D.create(global_position + Vector3(0, -0.50, 0), global_position + Vector3(0, -0.50, 0) + cand_str * 0.85)
 			sq_st.collision_mask = 3
 			sq_st.exclude = [get_rid()]
 			if not space_mv.intersect_ray(sq_st).is_empty():
@@ -1638,18 +1647,20 @@ func _step_bot(delta: float) -> void:
 		if to_wall_spot.length() > 0.30:
 			move_vec = _nav_steer_toward(goal_xz) * clampf(to_wall_spot.length() * 0.95, 0.45, 1.0)
 	elif is_flat_floor:
-		# Lawn-mower FLOOR / CARPET mode: HORIZONTAL 40° fan + NavMesh routing AROUND props (never ram straight through!)
+		# Lawn-mower FLOOR / CARPET mode: use TRUE _bot_target_pos (never lagging _bot_aim_pos!)
+		# and route cleanly AROUND props with NavMesh!
 		var ideal_floor := clampf(2.9 + stand_bias, 2.1, 3.8)
-		var flat_to := Vector3(to_tgt.x, 0.0, to_tgt.z)
-		if flat_to.length_squared() > 0.01:
-			var fwd_dir := flat_to.normalized()
-			if horiz > ideal_floor + 0.45 or horiz < ideal_floor - 0.65:
+		var true_to := Vector3(_bot_target_pos.x - global_position.x, 0.0, _bot_target_pos.z - global_position.z)
+		var true_horiz := true_to.length()
+		if true_horiz > 0.01:
+			var fwd_dir := true_to / true_horiz
+			if true_horiz > ideal_floor + 0.45 or true_horiz < ideal_floor - 0.65:
 				var goal_xz := Vector3(_bot_target_pos.x, 0.0, _bot_target_pos.z) - fwd_dir * ideal_floor
 				var to_goal := Vector3(goal_xz.x - global_position.x, 0.0, goal_xz.z - global_position.z)
 				if to_goal.length() > 0.28:
 					move_vec = _nav_steer_toward(goal_xz) * clampf(to_goal.length() * 0.95, 0.48, 1.0)
-			# While walking across the yard to a distant row, keep stall timer patient so we finish the walk cleanly
-			if horiz > 5.2:
+			# Keep stall timer patient ONLY while actively moving across the yard (never freeze it while stopped!)
+			if true_horiz > 5.2 and move_vec.length_squared() > 0.20 and velocity.length() > 1.0:
 				_bot_stall_t = minf(_bot_stall_t, 2.0)
 	else:
 		var flat_to := Vector3(to_tgt.x, 0.0, to_tgt.z)
@@ -1663,7 +1674,7 @@ func _step_bot(delta: float) -> void:
 				# Check rear clearance BEFORE backing up so the bot never pins itself against pools/walls/loungers!
 				var back_clear := true
 				if space_mv != null:
-					var rq_b := PhysicsRayQueryParameters3D.create(global_position + Vector3(0, 0.6, 0), global_position + Vector3(0, 0.6, 0) - fwd_dir * 0.95)
+					var rq_b := PhysicsRayQueryParameters3D.create(global_position + Vector3(0, -0.50, 0), global_position + Vector3(0, -0.50, 0) - fwd_dir * 0.95)
 					rq_b.collision_mask = 3
 					rq_b.exclude = [get_rid()]
 					back_clear = space_mv.intersect_ray(rq_b).is_empty()
@@ -1765,12 +1776,13 @@ func _step_bot(delta: float) -> void:
 	else:
 		_bot_blocked_t = 0.0
 
-	var locked_on: bool = (_bot_facing_dirty and not stream_obstructed and not _bot_orbit_moving and aim_dot >= 0.90 and dist <= max_r + 0.5 and _bot_target != null and not _bot_target.is_completed)
+	var true_dist := eye.distance_to(_bot_target_pos)
+	var locked_on: bool = (_bot_facing_dirty and not stream_obstructed and not _bot_orbit_moving and aim_dot >= 0.90 and dist <= max_r + 0.5 and true_dist <= max_r + 0.65 and _bot_target != null and not _bot_target.is_completed)
 	if locked_on:
 		_bot_spray_hold_t = 0.70
 	else:
 		_bot_spray_hold_t = maxf(0.0, _bot_spray_hold_t - delta)
-	var should_spray: bool = (not stream_obstructed and not _bot_orbit_moving and aim_dot >= 0.82 and dist <= max_r + 0.7 and _bot_spray_hold_t > 0.0)
+	var should_spray: bool = (not stream_obstructed and not _bot_orbit_moving and aim_dot >= 0.82 and dist <= max_r + 0.7 and true_dist <= max_r + 0.85 and _bot_spray_hold_t > 0.0)
 	if should_spray != _is_spraying:
 		set_spraying(should_spray)
 	if _is_spraying:
