@@ -229,15 +229,17 @@ func _spawn_bollard(parent: Node3D, pos: Vector3, col: Color = METAL) -> void:
 	_add_part(grp, "Bollard Cap", Vector3(0, 0.93, 0), Vector3.ZERO, Color(0.92, 0.78, 0.24), 5, 2, 28, 0.0, 4, 0.02, [0.072, 0.088, 0.07, 12])
 
 
+const PREFAB_LAMP_POST := preload("res://prefabs/props/lamp_post.tscn")
+const PREFAB_PLANTER_BOX := preload("res://prefabs/props/planter_box.tscn")
+const PREFAB_PARK_BENCH := preload("res://prefabs/props/park_bench.tscn")
+const PREFAB_TRASH_BIN := preload("res://prefabs/props/trash_bin.tscn")
+const PREFAB_LOUNGER := preload("res://prefabs/props/lounger.tscn")
+
 func _spawn_lamp_post(parent: Node3D, pos: Vector3) -> void:
-	var grp := Node3D.new()
+	var grp := PREFAB_LAMP_POST.instantiate() as Node3D
 	grp.position = pos
 	parent.add_child(grp)
-	_add_part(grp, "Lamp Pedestal", Vector3(0, 0.24, 0), Vector3.ZERO, METAL, 5, 2, 36, 0.0, 4, 0.02, [0.14, 0.22, 0.47, 12])
-	_add_part(grp, "Lamp Pole", Vector3(0, 1.85, 0), Vector3.ZERO, METAL, 5, 2, 40, 0.0, 4, 0.02, [0.045, 0.068, 2.8, 12])
-	_add_part(grp, "Lamp Hood", Vector3(0, 3.44, 0), Vector3.ZERO, METAL, 5, 2, 36, 0.0, 4, 0.02, [0.04, 0.28, 0.16, 12])
-	_add_decor_cyl(grp, Vector3(0, 3.24, 0), 0.16, 0.12, 0.26, Color(1.0, 0.92, 0.72), 0.2, 0.0, Color(1.0, 0.84, 0.54), 1.6)
-	_add_omni(grp, Vector3(0, 3.0, 0), Color(1.0, 0.86, 0.62), 1.4, 7.0)
+	_add_omni(grp, Vector3(0, 2.52, 0), Color(1.0, 0.86, 0.62), 1.4, 7.0)
 
 
 func _spawn_cafe_set(parent: Node3D, pos: Vector3, umbrella_col: Color, with_umbrella: bool = true) -> void:
@@ -266,34 +268,29 @@ func _spawn_cafe_set(parent: Node3D, pos: Vector3, umbrella_col: Color, with_umb
 
 
 func _spawn_urn_planter(parent: Node3D, pos: Vector3, bush_col: Color = FOLIAGE) -> void:
-	var grp := Node3D.new()
+	var grp := PREFAB_PLANTER_BOX.instantiate() as Node3D
 	grp.position = pos
 	parent.add_child(grp)
-	_add_part(grp, "Planter Plinth", Vector3(0, 0.12, 0), Vector3(0.68, 0.23, 0.68), STONE, 4, 3, 44, 0.02)
-	_add_part(grp, "Terracotta Urn", Vector3(0, 0.24, 0), Vector3.ZERO, TERRACOTTA, 4, 5, 52, 0.0, 4, 0.02, [], [URN_PROFILE, 14])
-	_add_part(grp, "Topiary Shrub", Vector3(0, 0.76, 0), Vector3.ZERO, bush_col, 6, 5, 48, 0.0, 4, 0.02, [], [BUSH_PROFILE, 12])
+	var shrub := grp.find_child("Shrub", false, false) as CleanableSurface
+	if shrub != null:
+		shrub.clean_color = bush_col
 
 
 func _spawn_bench(parent: Node3D, pos: Vector3, yaw: float = 0.0) -> void:
-	var grp := Node3D.new()
+	var grp := PREFAB_PARK_BENCH.instantiate() as Node3D
 	grp.position = pos
 	grp.rotation_degrees.y = yaw
 	parent.add_child(grp)
-	_add_part(grp, "Bench Seat", Vector3(0, 0.44, 0.02), Vector3(1.90, 0.06, 0.52), WOOD, 3, 4, 64, 0.01, 4, 0.022)
-	_add_part(grp, "Bench Back", Vector3(0, 0.76, -0.25), Vector3(1.90, 0.44, 0.06), WOOD, 3, 4, 64, 0.01, 3, 0.028)
-	for sx in [-0.98, 0.98]:
-		_add_part(grp, "Bench Arm", Vector3(sx, 0.63, 0), Vector3(0.10, 0.06, 0.58), WOOD, 3, 3, 36, 0.014)
-		_add_part(grp, "Bench Leg F", Vector3(sx, 0.30, 0.22), Vector3.ZERO, METAL, 5, 2, 28, 0.0, 4, 0.02, [0.028, 0.022, 0.59, 10])
-		_add_part(grp, "Bench Post B", Vector3(sx, 0.50, -0.25), Vector3.ZERO, METAL, 5, 2, 28, 0.0, 4, 0.02, [0.028, 0.022, 0.99, 10])
 
 
 func _spawn_trash_bin(parent: Node3D, pos: Vector3, col: Color = METAL) -> void:
-	var grp := Node3D.new()
+	var grp := PREFAB_TRASH_BIN.instantiate() as Node3D
 	grp.position = pos
 	parent.add_child(grp)
-	_add_part(grp, "Bin Base", Vector3(0, 0.03, 0), Vector3(0.56, 0.05, 0.56), CONCRETE_DARK, 4, 3, 32, 0.01)
-	_add_part(grp, "Bin Body", Vector3(0, 0.46, 0), Vector3(0.50, 0.80, 0.50), col, 5, 3, 48, 0.025)
-	_add_part(grp, "Bin Hood", Vector3(0, 0.96, 0), Vector3(0.54, 0.22, 0.54), col.darkened(0.15), 5, 3, 40, 0.03)
+	for n in ["Body", "Lid"]:
+		var part := grp.find_child(n, false, false) as CleanableSurface
+		if part != null:
+			part.clean_color = col
 
 
 func _spawn_drain_strip(parent: Node3D, pos: Vector3, length: float, segs: int, along_z: bool = false) -> void:
@@ -386,15 +383,10 @@ func _spawn_downspout(parent: Node3D, x: float, z_wall: float, height: float) ->
 # ─── Pools & Jacuzzis (In-Ground, Above-Ground, Cedar Hot Tub) ────────────────
 
 func _spawn_pool_lounger(parent: Node3D, pos: Vector3, yaw: float = 0.0) -> void:
-	var lg := Node3D.new()
+	var lg := PREFAB_LOUNGER.instantiate() as Node3D
 	lg.position = pos
 	lg.rotation_degrees.y = yaw
 	parent.add_child(lg)
-	_add_part(lg, "Lounger Frame", Vector3(0, 0.28, 0), Vector3(0.72, 0.06, 1.85), WOOD, 3, 4, 48, 0.01, 5, 0.025)
-	_add_part(lg, "Lounger Backrest", Vector3(0, 0.56, -0.62), Vector3(0.70, 0.06, 0.72), Color(0.92, 0.90, 0.85), 0, 3, 44, 0.015, 4, 0.02, [], [], false, Vector3(-36, 0, 0))
-	for lx in [-0.30, 0.30]:
-		for lz in [-0.78, 0.78]:
-			_add_part(lg, "Lounger Leg", Vector3(lx, 0.14, lz), Vector3.ZERO, METAL, 5, 2, 24, 0.0, 4, 0.02, [0.025, 0.02, 0.27, 8])
 
 
 const PREFAB_INGROUND_POOL := preload("res://prefabs/pools/inground_pool.tscn")

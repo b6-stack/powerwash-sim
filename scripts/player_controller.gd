@@ -1323,7 +1323,8 @@ func _step_bot(delta: float) -> void:
 		var arrived_goal := (goal_dist <= 1.55)
 		if _bot_orbit_moving:
 			_bot_transit_t += delta
-			if _bot_transit_t >= 5.0:
+			var transit_limit := 9.5 if obj_rad >= 2.0 else 5.0
+			if _bot_transit_t >= transit_limit:
 				# Took too long to navigate here -> abort this transit without suppressing its neighbors!
 				_bot_ring_path.clear()
 				_bot_orbit_moving = false
