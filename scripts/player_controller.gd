@@ -1477,6 +1477,7 @@ func _step_bot(delta: float) -> void:
 	var is_glass_t := _bot_target.is_glass
 	var prof_n := _get_bot_profile()
 	var is_thin_wall_trim := is_wall_mode and obj_sz.y <= 0.30
+	var is_thin_cyl_leg := (_bot_target.mesh_shape == 2 and maxf(_bot_target.cyl_top_radius, _bot_target.cyl_bottom_radius) <= 0.06)
 	var pin_thr := maxf(prof_n.nozzle_pinpoint_ratio, 0.96 if is_thin_wall_trim else prof_n.nozzle_pinpoint_ratio)
 	var nar_thr := prof_n.nozzle_narrow_ratio + (0.04 if is_huge_surface else 0.0)
 	var desired_nozzle := 3 # 40° Wide primary workhorse (matches player demo!)
@@ -1484,6 +1485,9 @@ func _step_bot(delta: float) -> void:
 		# Big flat floors MUST stay on 40° Wide (never randomly drop to 0° pinpoint on stalls or long walks!).
 		# Only tighten slightly to 25°/15° for stubborn final specks above 96%.
 		desired_nozzle = 1 if cur_ratio >= 0.98 else (2 if cur_ratio >= 0.96 else 3)
+	elif is_thin_cyl_leg:
+		# Skinny 4-6cm legs/poles (chairs, loungers, racks) need a focused 15° Narrow (or 0° finisher) jet!
+		desired_nozzle = 0 if (cur_ratio >= 0.72 or _bot_view_stall_t >= 1.8) else 1
 	elif (_bot_view_stall_t >= 2.0 or cur_ratio >= pin_thr) and obj_rad >= 0.14 and not is_detailed and not is_glass_t:
 		desired_nozzle = 0 # 0° Pinpoint for stubborn final specks on solid parts
 	elif (_bot_view_stall_t >= 1.3 or cur_ratio >= nar_thr) or dist_to_tgt > 5.0:
@@ -1520,11 +1524,22 @@ func _step_bot(delta: float) -> void:
 	var center_dist := flat_center.length()
 
 	var stand_bias := _get_bot_profile().standoff_offset_m + _bot_standoff_jitter
+	var space_mv := get_world_3d().direct_space_state if get_world_3d() != null else null
 	if _bot_strafe_t > 0.0:
 		_bot_strafe_t -= delta
 		var fdir := flat_center.normalized() if center_dist > 0.05 else Vector3.FORWARD
 		var sdir := Vector3(-fdir.z, 0.0, fdir.x) * (_bot_strafe_dir * _bot_dir_flip)
-		move_vec = (sdir * 0.9 - fdir * 0.25).normalized()
+		var cand_str := (sdir * 0.9 - fdir * 0.15).normalized()
+		# Do not ram sideways into walls or neighboring props during a strafe detour
+		if space_mv != null:
+			var sq_st := PhysicsRayQueryParameters3D.create(global_position + Vector3(0, 0.6, 0), global_position + Vector3(0, 0.6, 0) + cand_str * 0.85)
+			sq_st.collision_mask = 3
+			sq_st.exclude = [get_rid()]
+			if not space_mv.intersect_ray(sq_st).is_empty():
+				_bot_strafe_dir = -_bot_strafe_dir
+				sdir = -sdir
+				cand_str = sdir.normalized()
+		move_vec = cand_str
 	elif not is_huge_surface and not _bot_ring_path.is_empty():
 		var wp_slot: int = _bot_ring_path[0]
 		var wp_pos: Vector3 = _bot_ring[wp_slot]["pos"]
@@ -1578,9 +1593,18 @@ func _step_bot(delta: float) -> void:
 			var fwd_dir := flat_to.normalized()
 			var ideal_dist := clampf((2.6 if obj_center.y >= 2.3 else (2.4 if desired_nozzle == 3 else (2.9 if desired_nozzle == 2 else 3.2))) + stand_bias, 1.6, 4.2)
 			if horiz > ideal_dist + 0.55:
-				move_vec = fwd_dir * 0.95
+				var prop_goal := Vector3(_bot_target_pos.x, 0.0, _bot_target_pos.z) - fwd_dir * ideal_dist
+				move_vec = _nav_steer_toward(prop_goal) * 0.95
 			elif horiz < ideal_dist - 0.75 and horiz > 0.25:
-				move_vec = -fwd_dir * 0.65
+				# Check rear clearance BEFORE backing up so the bot never pins itself against pools/walls/loungers!
+				var back_clear := true
+				if space_mv != null:
+					var rq_b := PhysicsRayQueryParameters3D.create(global_position + Vector3(0, 0.6, 0), global_position + Vector3(0, 0.6, 0) - fwd_dir * 0.95)
+					rq_b.collision_mask = 3
+					rq_b.exclude = [get_rid()]
+					back_clear = space_mv.intersect_ray(rq_b).is_empty()
+				if back_clear:
+					move_vec = -fwd_dir * 0.65
 
 	var pace_mult := _get_bot_profile().pace_multiplier
 	var target_v := move_vec * (move_speed * 0.88 * speed_mult * pace_mult)
@@ -1598,14 +1622,18 @@ func _step_bot(delta: float) -> void:
 		if global_position.distance_squared_to(_bot_last_pos) < 0.00025:
 			_bot_stuck_t += delta
 			if _bot_stuck_t > (0.65 if is_flat_floor else 0.75):
-				# Stop oscillating into walls/props — take a longer clean perpendicular detour around!
-				if not is_huge_surface and _bot_orbit_moving:
-					_bot_ring_path.clear()
-					_bot_orbit_moving = false
-					_bot_transit_t = 0.0
-				_bot_strafe_t = 0.90 if is_flat_floor else 0.45
-				_bot_strafe_dir = -_bot_strafe_dir
-				_bot_stuck_t = 0.0
+				# If already in range & seeing dirt on a 3D prop, hold still instead of twitching against neighbors!
+				if (not is_flat_floor) and (not _bot_orbit_moving) and _bot_facing_dirty and horiz <= 4.2:
+					_bot_stuck_t = 0.0
+					_bot_strafe_t = 0.0
+				else:
+					if not is_huge_surface and _bot_orbit_moving:
+						_bot_ring_path.clear()
+						_bot_orbit_moving = false
+						_bot_transit_t = 0.0
+					_bot_strafe_t = 0.90 if is_flat_floor else 0.60
+					_bot_strafe_dir = -_bot_strafe_dir
+					_bot_stuck_t = 0.0
 		else:
 			_bot_stuck_t = 0.0
 	_bot_last_pos = global_position
@@ -1694,7 +1722,7 @@ func _build_bot_ring_map(surf: CleanableSurface) -> void:
 
 	if _bot_probe_sphere == null:
 		_bot_probe_sphere = SphereShape3D.new()
-		_bot_probe_sphere.radius = 0.34
+		_bot_probe_sphere.radius = 0.44 # Match/exceed real 0.35m capsule so ring slots avoid pinch gaps!
 
 	# Pool Ladder water-side avoidance: stay on the solid deck side instead of walking over pool water!
 	var is_pool_ladder: bool = surf.surface_title.to_lower().find("pool ladder") >= 0

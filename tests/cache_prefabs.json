@@ -24,6 +24,11 @@
 		"ratio": 1.0,
 		"sim_s": 40.0
 	},
+	"res://prefabs/props/lounger.tscn|pro": {
+		"pass": true,
+		"ratio": 1.0,
+		"sim_s": 100.0
+	},
 	"res://prefabs/props/patio_chair.tscn|pro": {
 		"pass": true,
 		"ratio": 1.0,
