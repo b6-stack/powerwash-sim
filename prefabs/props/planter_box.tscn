@@ -8,6 +8,8 @@ script = ExtResource("1_prefab")
 prefab_id = "planter_box"
 footprint_size = Vector2(1.0, 1.0)
 clearance_margin = 0.35
+walkway_clearance = 0.7
+hot_zones = PackedStringArray("Base", "Rim")
 default_bot_role = 4
 category_tags = PackedStringArray("fixtures")
 

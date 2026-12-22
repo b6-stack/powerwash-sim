@@ -8,6 +8,8 @@ script = ExtResource("1_prefab")
 prefab_id = "trash_bin"
 footprint_size = Vector2(0.7, 0.7)
 clearance_margin = 0.35
+walkway_clearance = 0.7
+hot_zones = PackedStringArray("Base", "Rim", "Lid")
 default_bot_role = 4
 category_tags = PackedStringArray("fixtures")
 

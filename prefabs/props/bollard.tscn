@@ -8,6 +8,8 @@ script = ExtResource("1_prefab")
 prefab_id = "bollard"
 footprint_size = Vector2(0.4, 0.4)
 clearance_margin = 0.3
+walkway_clearance = 0.65
+hot_zones = PackedStringArray("Base", "Cap")
 default_bot_role = 4
 category_tags = PackedStringArray("fixtures")
 

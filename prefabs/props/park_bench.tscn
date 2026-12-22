@@ -8,6 +8,10 @@ script = ExtResource("1_prefab")
 prefab_id = "park_bench"
 footprint_size = Vector2(1.9, 0.72)
 clearance_margin = 0.4
+walkway_clearance = 0.75
+keep_clear_front_depth = 1.25
+hot_zones = PackedStringArray("LegFrameL", "LegFrameR", "BackSlats")
+orient_mode = 1
 default_bot_role = 4
 category_tags = PackedStringArray("furniture", "seating")
 

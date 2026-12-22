@@ -16,6 +16,8 @@ enum OrientMode {
 @export var footprint_size: Vector2 = Vector2(1.0, 1.0)
 @export var clearance_margin: float = 0.25
 @export var walkway_clearance: float = 0.70 ## Minimum aisle clearance around this prefab when placed in levels.
+@export var keep_clear_front_depth: float = 0.0 ## Cleaning-vector corridor depth along local +Z (no prop may block it!).
+@export var hot_zones: PackedStringArray = PackedStringArray() ## Priority/tricky child node names cleaned first inside this object.
 @export var front_axis_is_plus_z: bool = true ## Spatial contract: local +Z is ALWAYS the front/facing side.
 @export_enum("Free", "FaceFocal", "FaceWallOut", "PairWithSeat") var orient_mode: int = OrientMode.FREE
 @export_enum("Auto", "Floor", "Wall", "ThinHorizStrip", "Prop360", "TwoSidedLowTrim", "DecorOnly") var default_bot_role: int = CleanableSurface.BotRole.PROP_360
@@ -55,6 +57,52 @@ func _collect_parts(node: Node, out: Array[CleanableSurface]) -> void:
 		if ch is CleanableSurface:
 			out.append(ch as CleanableSurface)
 		_collect_parts(ch, out)
+
+
+func get_hot_zone_parts() -> Array[CleanableSurface]:
+	var out: Array[CleanableSurface] = []
+	for hz_name in hot_zones:
+		var n := get_node_or_null(NodePath(hz_name))
+		if n is CleanableSurface:
+			out.append(n as CleanableSurface)
+	return out
+
+
+func is_hot_zone_part(surf: CleanableSurface) -> bool:
+	if surf == null or hot_zones.is_empty():
+		return false
+	return hot_zones.has(surf.name) or hot_zones.has(surf.surface_title)
+
+
+func get_footprint_world_rect() -> Rect2:
+	var hw := footprint_size.x * 0.5
+	var hd := footprint_size.y * 0.5
+	var p0 := to_global(Vector3(-hw, 0.0, -hd))
+	var p1 := to_global(Vector3(hw, 0.0, -hd))
+	var p2 := to_global(Vector3(-hw, 0.0, hd))
+	var p3 := to_global(Vector3(hw, 0.0, hd))
+	var mn_x := minf(minf(p0.x, p1.x), minf(p2.x, p3.x))
+	var mx_x := maxf(maxf(p0.x, p1.x), maxf(p2.x, p3.x))
+	var mn_z := minf(minf(p0.z, p1.z), minf(p2.z, p3.z))
+	var mx_z := maxf(maxf(p0.z, p1.z), maxf(p2.z, p3.z))
+	return Rect2(mn_x, mn_z, mx_x - mn_x, mx_z - mn_z)
+
+
+func get_keep_clear_world_rect(front_only: bool = false) -> Rect2:
+	if keep_clear_front_depth <= 0.01:
+		return Rect2()
+	var hw := footprint_size.x * 0.5 + (0.05 if front_only else 0.20)
+	var z_start := (footprint_size.y * 0.5 + 0.06) if front_only else 0.0
+	var z_end := (footprint_size.y * 0.5 + keep_clear_front_depth) if front_only else maxf(keep_clear_front_depth, footprint_size.y * 0.5 + keep_clear_front_depth)
+	var p0 := to_global(Vector3(-hw, 0.0, z_start))
+	var p1 := to_global(Vector3(hw, 0.0, z_start))
+	var p2 := to_global(Vector3(-hw, 0.0, z_end))
+	var p3 := to_global(Vector3(hw, 0.0, z_end))
+	var mn_x := minf(minf(p0.x, p1.x), minf(p2.x, p3.x))
+	var mx_x := maxf(maxf(p0.x, p1.x), maxf(p2.x, p3.x))
+	var mn_z := minf(minf(p0.z, p1.z), minf(p2.z, p3.z))
+	var mx_z := maxf(maxf(p0.z, p1.z), maxf(p2.z, p3.z))
+	return Rect2(mn_x, mn_z, mx_x - mn_x, mx_z - mn_z)
 
 
 func get_approach_anchors() -> Array[Dictionary]:
@@ -110,7 +158,7 @@ func validate() -> Dictionary:
 	var parts := get_cleanable_parts()
 	if parts.is_empty():
 		errors.append("No CleanableSurface children found")
-		return {"ok": false, "errors": errors, "warnings": warnings, "part_count": 0}
+		return {"ok": false, "errors": errors, "warnings": warnings, "part_count": 0, "anchor_count": 0}
 
 	var aabbs: Array[AABB] = []
 	var titles: Array[String] = []
@@ -189,6 +237,12 @@ func validate() -> Dictionary:
 					var mp := (m as Marker3D).position
 					if fp_rect.has_point(Vector2(mp.x, mp.z)):
 						errors.append("ApproachAnchor '%s' sits inside solid footprint" % m.name)
+
+	# Check declared hot_zones resolve to real CleanableSurface children
+	for hz_name in hot_zones:
+		var hn := get_node_or_null(NodePath(hz_name))
+		if hn == null or not (hn is CleanableSurface):
+			errors.append("HotZone '%s' does not match any CleanableSurface child" % hz_name)
 
 	return {
 		"ok": errors.is_empty(),

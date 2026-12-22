@@ -9,6 +9,11 @@
 		"ratio": 1.0,
 		"sim_s": 40.0
 	},
+	"res://prefabs/props/ac_unit.tscn|pro": {
+		"pass": true,
+		"ratio": 1.0,
+		"sim_s": 20.0
+	},
 	"res://prefabs/props/cafe_set.tscn|pro": {
 		"pass": true,
 		"ratio": 1.0,

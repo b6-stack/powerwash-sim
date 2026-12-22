@@ -105,6 +105,7 @@ var _bot_profile: BotProfile = null
 var _bot_rng := RandomNumberGenerator.new()
 var _bot_standoff_jitter: float = 0.0
 var _bot_dir_flip: float = 1.0
+var _bot_active_cluster_id: int = -1
 var _nav_agent: NavigationAgent3D = null
 var _nav_bake_attempted: bool = false
 
@@ -198,11 +199,13 @@ func _on_bot_config_changed() -> void:
 			for node in get_tree().get_nodes_in_group("cleanable"):
 				if node is CleanableSurface and not (node as CleanableSurface).is_completed and (node as CleanableSurface).surface_title == pin_title:
 					_bot_target = null
+					_bot_active_cluster_id = _get_object_cluster_id(node as CleanableSurface)
 					_bot_queue.insert(0, node as CleanableSurface)
 					gs.bot_pinned_target = ""
 					return
 	_bot_queue.clear()
 	_bot_target = null
+	_bot_active_cluster_id = -1
 
 
 func _get_bot_profile() -> BotProfile:
@@ -1815,9 +1818,37 @@ func _is_category_skipped(s: CleanableSurface) -> bool:
 	return gs.bot_skipped_categories.has(_infer_category_tag(s))
 
 
+func _get_object_cluster_id(s: CleanableSurface) -> int:
+	## Walks up to the owning CleanablePrefab (or prop container node) so ALL sub-parts of one object
+	## (e.g. AC brackets -> fan grille -> body) stay grouped atomically with zero ping-ponging!
+	var n: Node = s
+	var scene_root := get_tree().current_scene if get_tree() != null else null
+	while n != null and n != scene_root:
+		if n is CleanablePrefab:
+			return n.get_instance_id()
+		n = n.get_parent()
+	var p := s.get_parent()
+	if p != null and p != scene_root and p.name != "LevelGenerator" and p.name != "GeneratedLevel":
+		return p.get_instance_id()
+	return s.get_instance_id()
+
+
+func _is_hot_zone_surface(s: CleanableSurface) -> bool:
+	var n: Node = s.get_parent()
+	while n != null:
+		if n is CleanablePrefab:
+			return (n as CleanablePrefab).is_hot_zone_part(s)
+		n = n.get_parent()
+	var tl := s.surface_title.to_lower()
+	return tl.find("bracket") >= 0 or tl.find("grille") >= 0 or tl.find("handle") >= 0 or tl.find("slat") >= 0 or tl.find("strut") >= 0
+
+
 func _rebuild_bot_queue() -> void:
-	## Honors GameState.bot_priority_order, bot_skipped_categories, bot_pinned_target,
-	## and active BotProfile.order_mode + tie_break_randomness (smooth, never sloppy!).
+	## Atomic object-first planner:
+	##   1. Honors GameState.bot_pinned_target, bot_priority_order, bot_skipped_categories.
+	##   2. Keeps EVERY sibling part of one object/prefab glued together as one cluster
+	##      (hot zones / brackets / grilles FIRST, then body/sides) -> ZERO ping-ponging!
+	##   3. Orders object clusters by BotProfile.order_mode + subtle tie-break variance.
 	_bot_queue.clear()
 	var prof := _get_bot_profile()
 	var pinned_items: Array[CleanableSurface] = []
@@ -1837,14 +1868,48 @@ func _rebuild_bot_queue() -> void:
 			continue
 		items.append(s)
 
-	# Keep items grouped by priority bucket; within each bucket apply BotProfile.order_mode
-	var cursor := global_position
-	var buckets: Dictionary = {}
+	# Group ALL dirty surfaces into atomic object clusters; cluster rank = min priority rank among its parts!
+	var clusters_by_id: Dictionary = {}
 	for s in items:
+		var cid := _get_object_cluster_id(s)
 		var rank := _get_priority_rank(s)
-		if not buckets.has(rank):
-			buckets[rank] = []
-		(buckets[rank] as Array).append(s)
+		var ctr: Vector3 = s.get_world_bounds_info()["center"]
+		var rad: float = float(s.get_world_bounds_info()["radius"])
+		if not clusters_by_id.has(cid):
+			clusters_by_id[cid] = {
+				"cid": cid,
+				"rank": rank,
+				"sum": ctr,
+				"count": 1,
+				"max_y": ctr.y,
+				"max_rad": rad,
+				"parts": [s],
+			}
+		else:
+			var entry: Dictionary = clusters_by_id[cid]
+			entry["rank"] = mini(int(entry["rank"]), rank)
+			entry["sum"] = (entry["sum"] as Vector3) + ctr
+			entry["count"] = int(entry["count"]) + 1
+			entry["max_y"] = maxf(float(entry["max_y"]), ctr.y)
+			entry["max_rad"] = maxf(float(entry["max_rad"]), rad)
+			(entry["parts"] as Array).append(s)
+
+	var buckets: Dictionary = {}
+	for cid in clusters_by_id.keys():
+		var e: Dictionary = clusters_by_id[cid]
+		e["center"] = (e["sum"] as Vector3) / float(e["count"])
+		# Inside each atomic object: Hot Zones / brackets / grilles / handles FIRST, then body top-to-bottom!
+		(e["parts"] as Array).sort_custom(func(a: CleanableSurface, b: CleanableSurface):
+			var ha := _is_hot_zone_surface(a)
+			var hb := _is_hot_zone_surface(b)
+			if ha != hb:
+				return ha
+			return (a.get_world_bounds_info()["center"] as Vector3).y > (b.get_world_bounds_info()["center"] as Vector3).y
+		)
+		var rk := int(e["rank"])
+		if not buckets.has(rk):
+			buckets[rk] = []
+		(buckets[rk] as Array).append(e)
 
 	var rank_keys := buckets.keys()
 	rank_keys.sort()
@@ -1854,51 +1919,74 @@ func _rebuild_bot_queue() -> void:
 	if not pinned_items.is_empty() and has_node("/root/GameState"):
 		get_node("/root/GameState").bot_pinned_target = ""
 
+	var cursor := global_position
 	for rk in rank_keys:
 		var pool: Array = buckets[rk]
 		match prof.order_mode:
 			BotProfile.OrderMode.TOP_DOWN:
-				pool.sort_custom(func(a: CleanableSurface, b: CleanableSurface):
-					return (a.get_world_bounds_info()["center"] as Vector3).y > (b.get_world_bounds_info()["center"] as Vector3).y
+				pool.sort_custom(func(a: Dictionary, b: Dictionary):
+					return float(a["max_y"]) > float(b["max_y"])
 				)
-				for s in pool:
-					_bot_queue.append(s as CleanableSurface)
+				for cl in pool:
+					for s in (cl["parts"] as Array):
+						_bot_queue.append(s as CleanableSurface)
 			BotProfile.OrderMode.BIGGEST_FIRST:
-				pool.sort_custom(func(a: CleanableSurface, b: CleanableSurface):
-					return float(a.get_world_bounds_info()["radius"]) > float(b.get_world_bounds_info()["radius"])
+				pool.sort_custom(func(a: Dictionary, b: Dictionary):
+					return float(a["max_rad"]) > float(b["max_rad"])
 				)
-				for s in pool:
-					_bot_queue.append(s as CleanableSurface)
+				for cl in pool:
+					for s in (cl["parts"] as Array):
+						_bot_queue.append(s as CleanableSurface)
 			_:
-				# NEAREST_CLUSTER / STRICT_PRIORITY: greedy nearest-neighbor with subtle profile tie-break variance
 				while not pool.is_empty():
 					var best_i := 0
 					var best_score := INF
 					for i in range(pool.size()):
-						var s: CleanableSurface = pool[i]
-						var ctr: Vector3 = s.get_world_bounds_info()["center"]
-						var d := cursor.distance_to(ctr)
+						var cl: Dictionary = pool[i]
+						var d := cursor.distance_to(cl["center"] as Vector3)
 						var jitter := 1.0 + _bot_rng.randf_range(0.0, prof.tie_break_randomness * 0.45)
 						var score := d * jitter
 						if score < best_score:
 							best_score = score
 							best_i = i
-					var picked: CleanableSurface = pool[best_i]
+					var picked_cl: Dictionary = pool[best_i]
 					pool.remove_at(best_i)
-					cursor = picked.get_world_bounds_info()["center"]
-					_bot_queue.append(picked)
+					cursor = picked_cl["center"]
+					for s in (picked_cl["parts"] as Array):
+						_bot_queue.append(s as CleanableSurface)
 
 	if _bot_queue.is_empty() and not _bot_skip.is_empty():
 		_bot_skip.clear()
-		for node in get_tree().get_nodes_in_group("cleanable"):
-			if node is CleanableSurface and not (node as CleanableSurface).is_completed and (node as CleanableSurface).bot_role != CleanableSurface.BotRole.DECOR_ONLY:
-				if not _is_category_skipped(node as CleanableSurface):
-					_bot_queue.append(node as CleanableSurface)
+		_bot_active_cluster_id = -1
+		_rebuild_bot_queue()
 
 
 func _pop_next_bot_target() -> CleanableSurface:
-	## Nearest-neighbor lookahead within the next 12 queued items so it preserves
-	## Phase 1 (props) -> Phase 2 (walls -> floors) ordering while cutting back-and-forth walking!
+	## Finish-the-object rule: when finish_prop_strictness >= 0.70 (Pro, Methodical, Detailer, Laid-Back),
+	## finish ALL reachable sibling parts of the active object cluster (e.g. AC struts -> grille -> body)
+	## before moving to ANY other object — zero ping-ponging!
+	var prof := _get_bot_profile()
+	if _bot_active_cluster_id != -1 and prof.finish_prop_strictness >= 0.70:
+		for i in range(_bot_queue.size()):
+			var s: CleanableSurface = _bot_queue[i]
+			if not is_instance_valid(s) or s.is_completed or _bot_skip.has(s.get_instance_id()):
+				continue
+			if _get_object_cluster_id(s) == _bot_active_cluster_id:
+				_bot_queue.remove_at(i)
+				return s
+
+	# Otherwise pick next object cleanly (strict order when strictness >= 0.85, short lookahead for Speedrunner)
+	while not _bot_queue.is_empty():
+		var head: CleanableSurface = _bot_queue[0]
+		if not is_instance_valid(head) or head.is_completed or _bot_skip.has(head.get_instance_id()):
+			_bot_queue.remove_at(0)
+			continue
+		if prof.finish_prop_strictness >= 0.70:
+			_bot_queue.remove_at(0)
+			_bot_active_cluster_id = _get_object_cluster_id(head)
+			return head
+		break
+
 	var i := 0
 	var best_i := -1
 	var best_d := INF
@@ -1915,13 +2003,11 @@ func _pop_next_bot_target() -> CleanableSurface:
 		i += 1
 		checked += 1
 	if best_i < 0:
-		while not _bot_queue.is_empty():
-			var s2: CleanableSurface = _bot_queue.pop_front()
-			if is_instance_valid(s2) and not s2.is_completed and not _bot_skip.has(s2.get_instance_id()):
-				return s2
+		_bot_active_cluster_id = -1
 		return null
 	var picked: CleanableSurface = _bot_queue[best_i]
 	_bot_queue.remove_at(best_i)
+	_bot_active_cluster_id = _get_object_cluster_id(picked)
 	return picked
 
 

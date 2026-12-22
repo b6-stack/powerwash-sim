@@ -9,6 +9,8 @@ script = ExtResource("1_prefab")
 prefab_id = "cafe_set"
 footprint_size = Vector2(2.4, 1.3)
 clearance_margin = 0.4
+walkway_clearance = 0.85
+hot_zones = PackedStringArray("TableBase", "TablePost")
 default_bot_role = 4
 category_tags = PackedStringArray("furniture")
 

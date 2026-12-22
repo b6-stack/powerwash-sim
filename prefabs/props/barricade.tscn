@@ -8,6 +8,9 @@ script = ExtResource("1_prefab")
 prefab_id = "barricade"
 footprint_size = Vector2(1.75, 0.55)
 clearance_margin = 0.35
+walkway_clearance = 0.7
+keep_clear_front_depth = 0.65
+hot_zones = PackedStringArray("LegFL", "LegBL", "LegFR", "LegBR")
 default_bot_role = 4
 category_tags = PackedStringArray("fixtures")
 

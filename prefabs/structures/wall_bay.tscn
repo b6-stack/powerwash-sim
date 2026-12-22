@@ -8,6 +8,10 @@ script = ExtResource("1_prefab")
 prefab_id = "wall_bay"
 footprint_size = Vector2(4.0, 0.52)
 clearance_margin = 0.2
+walkway_clearance = 0.8
+keep_clear_front_depth = 1.5
+hot_zones = PackedStringArray("WallCoping")
+orient_mode = 2
 default_bot_role = 2
 category_tags = PackedStringArray("walls")
 

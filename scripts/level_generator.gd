@@ -94,6 +94,22 @@ func _mark_occupied(cx: float, cz: float, hw: float, hd: float) -> void:
 	_occupied.append(Rect2(cx - hw, cz - hd, hw * 2.0, hd * 2.0))
 
 
+func _reserve_prefab(pf: Node3D, fallback_hw: float = 0.0, fallback_hd: float = 0.0) -> void:
+	## Universally reserves a CleanablePrefab's rotated footprint AND its declared
+	## +Z cleaning-vector keep-clear corridor so no other prop can block its sightline.
+	if pf is CleanablePrefab:
+		var cp := pf as CleanablePrefab
+		var fp := cp.get_footprint_world_rect()
+		if fp.size.x > 0.01 and fp.size.y > 0.01:
+			_occupied.append(fp)
+		var kc := cp.get_keep_clear_world_rect(false)
+		if kc.size.x > 0.01 and kc.size.y > 0.01:
+			_occupied.append(kc)
+		return
+	if fallback_hw > 0.0 and fallback_hd > 0.0:
+		_mark_occupied(pf.position.x, pf.position.z, fallback_hw, fallback_hd)
+
+
 func _reserve_rect(x0: float, z0: float, x1: float, z1: float) -> void:
 	_occupied.append(Rect2(minf(x0, x1), minf(z0, z1), absf(x1 - x0), absf(z1 - z0)))
 
@@ -229,12 +245,13 @@ const PREFAB_SAFETY_CONE := preload("res://prefabs/props/safety_cone.tscn")
 const PREFAB_BARRICADE := preload("res://prefabs/props/barricade.tscn")
 const PREFAB_BOLLARD := preload("res://prefabs/props/bollard.tscn")
 const PREFAB_CAFE_SET := preload("res://prefabs/props/cafe_set.tscn")
+const PREFAB_AC_UNIT := preload("res://prefabs/props/ac_unit.tscn")
 
 func _spawn_safety_cone(parent: Node3D, pos: Vector3) -> void:
 	var grp := PREFAB_SAFETY_CONE.instantiate() as Node3D
 	grp.position = pos
 	parent.add_child(grp)
-	_mark_occupied(pos.x, pos.z, 0.25, 0.25)
+	_reserve_prefab(grp, 0.25, 0.25)
 
 
 func _spawn_barricade(parent: Node3D, pos: Vector3, yaw: float = 0.0) -> void:
@@ -242,7 +259,7 @@ func _spawn_barricade(parent: Node3D, pos: Vector3, yaw: float = 0.0) -> void:
 	grp.position = pos
 	grp.rotation_degrees.y = yaw
 	parent.add_child(grp)
-	_mark_occupied(pos.x, pos.z, 0.90, 0.35)
+	_reserve_prefab(grp, 0.90, 0.35)
 
 
 func _spawn_bollard(parent: Node3D, pos: Vector3, col: Color = METAL) -> void:
@@ -252,7 +269,7 @@ func _spawn_bollard(parent: Node3D, pos: Vector3, col: Color = METAL) -> void:
 	var post := grp.find_child("Post", false, false) as CleanableSurface
 	if post != null:
 		post.clean_color = col
-	_mark_occupied(pos.x, pos.z, 0.25, 0.25)
+	_reserve_prefab(grp, 0.25, 0.25)
 
 
 const PREFAB_LAMP_POST := preload("res://prefabs/props/lamp_post.tscn")
@@ -266,7 +283,7 @@ func _spawn_lamp_post(parent: Node3D, pos: Vector3) -> void:
 	grp.position = pos
 	parent.add_child(grp)
 	_add_omni(grp, Vector3(0, 2.52, 0), Color(1.0, 0.86, 0.62), 1.4, 7.0)
-	_mark_occupied(pos.x, pos.z, 0.35, 0.35)
+	_reserve_prefab(grp, 0.35, 0.35)
 
 
 func _spawn_cafe_set(parent: Node3D, pos: Vector3, umbrella_col: Color, with_umbrella: bool = true, yaw: float = 0.0) -> void:
@@ -277,7 +294,7 @@ func _spawn_cafe_set(parent: Node3D, pos: Vector3, umbrella_col: Color, with_umb
 	if with_umbrella:
 		_add_part(grp, "Umbrella Pole", Vector3(0, 1.68, 0), Vector3.ZERO, WOOD_DARK, 3, 2, 32, 0.0, 4, 0.02, [0.028, 0.028, 1.80, 10])
 		_add_part(grp, "Umbrella Canopy", Vector3(0, 2.28, 0), Vector3.ZERO, umbrella_col, 0, 5, 72, 0.0, 4, 0.02, [], [UMBRELLA_PROFILE, 8])
-	_mark_occupied(pos.x, pos.z, 1.25, 0.75)
+	_reserve_prefab(grp, 1.25, 0.75)
 
 
 func _spawn_urn_planter(parent: Node3D, pos: Vector3, bush_col: Color = FOLIAGE) -> void:
@@ -287,7 +304,7 @@ func _spawn_urn_planter(parent: Node3D, pos: Vector3, bush_col: Color = FOLIAGE)
 	var shrub := grp.find_child("Shrub", false, false) as CleanableSurface
 	if shrub != null:
 		shrub.clean_color = bush_col
-	_mark_occupied(pos.x, pos.z, 0.55, 0.55)
+	_reserve_prefab(grp, 0.55, 0.55)
 
 
 func _spawn_bench(parent: Node3D, pos: Vector3, yaw: float = 0.0) -> void:
@@ -295,10 +312,7 @@ func _spawn_bench(parent: Node3D, pos: Vector3, yaw: float = 0.0) -> void:
 	grp.position = pos
 	grp.rotation_degrees.y = yaw
 	parent.add_child(grp)
-	var ang := deg_to_rad(yaw)
-	var hw := absf(cos(ang)) * 0.98 + absf(sin(ang)) * 0.40
-	var hd := absf(sin(ang)) * 0.98 + absf(cos(ang)) * 0.40
-	_mark_occupied(pos.x, pos.z, hw, hd)
+	_reserve_prefab(grp, 0.98, 0.40)
 
 
 func _spawn_bench_with_bin(parent: Node3D, pos: Vector3, yaw: float = 0.0, bin_col: Color = METAL) -> void:
@@ -316,7 +330,7 @@ func _spawn_trash_bin(parent: Node3D, pos: Vector3, col: Color = METAL) -> void:
 		var part := grp.find_child(n, false, false) as CleanableSurface
 		if part != null:
 			part.clean_color = col
-	_mark_occupied(pos.x, pos.z, 0.40, 0.40)
+	_reserve_prefab(grp, 0.40, 0.40)
 
 
 func _spawn_drain_strip(parent: Node3D, pos: Vector3, length: float, segs: int, along_z: bool = false) -> void:
@@ -631,15 +645,13 @@ func _build_city_alley(player_node: Node3D) -> void:
 		_spawn_downspout(self, sx + face_in * 0.25, north_z + 2.4, 4.0)
 		_spawn_downspout(self, sx + face_in * 0.25, south_z - 2.4, 4.0)
 
-		# Wall-mounted AC Condenser Units with steel brackets!
+		# Wall-mounted AC Condenser Units (Lego prefab with hot zones & keep-clear corridor!)
 		for az in [-1.8, 3.2]:
-			var ac := Node3D.new()
-			ac.position = Vector3(sx + face_in * 0.52, 2.15, az)
+			var ac := PREFAB_AC_UNIT.instantiate() as Node3D
+			ac.position = Vector3(sx + face_in * 0.22, 1.72, az)
+			ac.rotation_degrees.y = 90.0 if face_in > 0.0 else -90.0
 			add_child(ac)
-			_add_part(ac, "AC Unit Body", Vector3(0, 0, 0), Vector3(0.52, 0.68, 0.92), Color(0.76, 0.78, 0.80), 5, 3, 48, 0.02)
-			_add_part(ac, "AC Fan Grille", Vector3(face_in * 0.27, 0.02, 0), Vector3.ZERO, METAL, 8, 2, 40, 0.0, 4, 0.02, [0.24, 0.24, 0.04, 14], [], false, Vector3(0, 0, 90))
-			_add_part(ac, "AC Bracket L", Vector3(-face_in * 0.10, -0.38, -0.32), Vector3(0.48, 0.08, 0.08), METAL, 5, 3, 24, 0.01)
-			_add_part(ac, "AC Bracket R", Vector3(-face_in * 0.10, -0.38, 0.32), Vector3(0.48, 0.08, 0.08), METAL, 5, 3, 24, 0.01)
+			_reserve_prefab(ac)
 
 		# Utility Metal Doors
 		var dz := 0.8 if side_i == 0 else -3.6
@@ -658,12 +670,12 @@ func _build_city_alley(player_node: Node3D) -> void:
 		_add_part(self, "Alley End Coping", Vector3(0, 3.76, ez), Vector3(9.3, 0.14, 0.60), CONCRETE, 4, 3, 64, 0.02)
 	_spawn_barricade(self, Vector3(-1.4, 0, north_z + 1.6), 0)
 	_spawn_barricade(self, Vector3(1.4, 0, north_z + 1.6), 0)
-	_spawn_barricade(self, Vector3(-1.4, 0, south_z - 1.2), 0)
-	_spawn_barricade(self, Vector3(1.4, 0, south_z - 1.2), 0)
+	_spawn_barricade(self, Vector3(-1.4, 0, south_z - 1.2), 180)
+	_spawn_barricade(self, Vector3(1.4, 0, south_z - 1.2), 180)
 	for cx in [-3.1, -1.8, -0.5, 0.8, 2.1, 3.2]:
-		_spawn_safety_cone(self, Vector3(cx, 0, north_z + 2.4 + _rng.randf_range(-0.2, 0.2)))
+		_spawn_safety_cone(self, Vector3(cx, 0, north_z + 2.95 + _rng.randf_range(-0.12, 0.12)))
 	for cx in [-3.0, 0.0, 3.0]:
-		_spawn_safety_cone(self, Vector3(cx, 0, south_z - 2.0 + _rng.randf_range(-0.15, 0.15)))
+		_spawn_safety_cone(self, Vector3(cx, 0, south_z - 2.60 + _rng.randf_range(-0.12, 0.12)))
 
 	# Rolling Commercial Dumpster (Articulated!)
 	var dump := Node3D.new()
@@ -889,12 +901,13 @@ func _build_procedural_backyard(player_node: Node3D) -> void:
 		var wbay := PREFAB_WALL_BAY.instantiate() as Node3D
 		wbay.name = "EstateWallBay" + ("W" if sx < 0 else "E")
 		wbay.position = Vector3(sx, 0, center_z - 0.14)
-		wbay.rotation_degrees.y = 90.0
+		wbay.rotation_degrees.y = 90.0 if sx < 0 else -90.0
 		wbay.scale = Vector3(maxf(0.5, (fd - 0.56) / 4.0), 1.0, 1.0)
 		add_child(wbay)
 	var sbay := PREFAB_WALL_BAY.instantiate() as Node3D
 	sbay.name = "SouthEstateWallBay"
 	sbay.position = Vector3(0, 0, south_z)
+	sbay.rotation_degrees.y = 180.0
 	sbay.scale = Vector3(maxf(0.5, (fw - 0.56) / 4.0), 1.0, 1.0)
 	add_child(sbay)
 

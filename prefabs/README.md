@@ -13,11 +13,12 @@ Every new mesh, prop, pool, wall bay, or trim module MUST be created as a self-c
    - `TWO_SIDED_LOW_TRIM` (5) — pool coping / low divider needing opposite-side anchors
    - `DECOR_ONLY` (6) — non-cleanable water, soil, emissive glass/bulbs
 4. **Explicit `category_tags`**: Tag every prefab cleanly (`walls`, `floors`, `glass`, `pools`, `furniture`, `seating`, `fixtures`, `trim`, `gutters`, `decor`) for the Priority Queue and `BotProfile` personalities.
-5. **Forward Axis & Placement Coherence**:
-   - **Local `+Z` is ALWAYS the front** (where chairs, benches, loungers, signs, and heaters face).
+5. **Forward Axis, Cleaning Vectors & Placement Coherence**:
+   - **Local `+Z` is ALWAYS the front** (where chairs, benches, loungers, wall mounts, signs, and heaters face).
    - **Nested set prefabs** (e.g., chairs inside `cafe_set.tscn`) MUST face inward toward the set center (`dot >= 0.85`) and never overlap sibling footprints.
-   - Set `walkway_clearance` (default `0.70 m`) and `orient_mode` (`FREE`, `FACE_FOCAL`, `FACE_WALL_OUT`, `PAIR_WITH_SEAT`).
-   - Every spawner in `level_generator.gd` MUST reserve its real footprint (`_mark_occupied` / `_find_open_spot`), keep doorway aprons clear (`_reserve_entry_apron`), and pair seating with bins (`_spawn_bench_with_bin`).
+   - Set `walkway_clearance` (default `0.70 m`), `orient_mode` (`FREE`, `FACE_FOCAL`, `FACE_WALL_OUT`, `PAIR_WITH_SEAT`), and `keep_clear_front_depth` for any directional/wall-mounted prefab so no other prop can block its cleaning vector.
+   - Declare **`hot_zones`** (`PackedStringArray` of child `CleanableSurface` node names) for tricky/bracket/grille/rim/leg/slat sub-parts. `CleanablePrefab.validate()` checks every hot zone resolves, and the Auto-Clean Bot finishes each prefab atomically (hot zones first, then body) before moving to another object!
+   - Every spawner in `level_generator.gd` MUST call `_reserve_prefab(pf)` (reserving both rotated footprint AND keep-clear corridor), keep doorway aprons clear (`_reserve_entry_apron`), and pair seating with bins (`_spawn_bench_with_bin`).
 6. **Approach Anchors**: Add `Marker3D` nodes under `ApproachAnchors/` at safe standing height `y = 0`, outside the solid prop footprint.
 7. **Verify in isolation AND across 24 generated levels before shipping**:
    ```powershell

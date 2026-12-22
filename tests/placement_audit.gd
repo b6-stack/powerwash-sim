@@ -70,22 +70,20 @@ func _physics_process(_d: float) -> bool:
 			door_apron = Rect2(-1.9, -3.0, 3.8, 2.1)
 
 		var props: Array[Dictionary] = []
+		var corridors: Array[Dictionary] = []
 		for pf in prefabs:
 			if pf.prefab_id in ["wall_bay", "corner_post", "roof_eave", "patio_chair"]:
 				continue
 			if pf.get_parent() is CleanablePrefab:
 				continue
-			var fp := pf.footprint_size
-			var c := pf.global_position
-			var ang := pf.global_rotation.y
-			var hw := (absf(cos(ang)) * fp.x + absf(sin(ang)) * fp.y) * 0.5
-			var hd := (absf(sin(ang)) * fp.x + absf(cos(ang)) * fp.y) * 0.5
-			var rect := Rect2(c.x - hw, c.z - hd, hw * 2.0, hd * 2.0)
+			var rect := pf.get_footprint_world_rect()
 			if door_apron.size.x > 0.0 and pf.prefab_id in ["cafe_set", "park_bench", "trash_bin", "planter_box", "lamp_post"] and rect.intersects(door_apron):
 				door_blocks += 1
 				_errors += 1
 				print("  [DOOR BLOCK %s/%d] %s blocks doorway apron!" % [theme, seed_v, pf.prefab_id])
-			props.append({"id": pf.prefab_id, "name": pf.name, "rect": rect})
+			props.append({"id": pf.prefab_id, "name": pf.name, "rect": rect, "inst": pf})
+			if pf.keep_clear_front_depth > 0.01:
+				corridors.append({"id": pf.prefab_id, "name": pf.name, "rect": pf.get_keep_clear_world_rect(true), "inst": pf})
 
 		var overlaps := 0
 		for i in range(props.size()):
@@ -98,9 +96,26 @@ func _physics_process(_d: float) -> bool:
 						overlaps += 1
 						_errors += 1
 						print("  [OVERLAP %s/%d] %s <-> %s size=%s" % [theme, seed_v, props[i]["id"], props[j]["id"], str(inter.size.snapped(Vector2(0.01,0.01)))])
+
+		var corridor_blocks := 0
+		for kc in corridors:
+			var kr: Rect2 = kc["rect"]
+			var owner_inst: Node = kc["inst"]
+			for pr in props:
+				if pr["inst"] == owner_inst:
+					continue
+				var pr_rect: Rect2 = pr["rect"]
+				if kr.intersects(pr_rect):
+					var iv := kr.intersection(pr_rect)
+					if iv.size.x > 0.12 and iv.size.y > 0.12:
+						corridor_blocks += 1
+						_errors += 1
+						print("  [CORRIDOR BLOCK %s/%d] %s blocks %s cleaning vector (%s)" % [
+							theme, seed_v, pr["id"], kc["id"], str(iv.size.snapped(Vector2(0.01,0.01)))
+						])
 		if _s_idx == 0:
-			print("[AUDIT:%s seed=%d] props=%d chairs=%d bad_chairs=%d overlaps=%d door_blocks=%d val_fails=%d" % [
-				theme, seed_v, props.size(), chairs_checked, chairs_bad, overlaps, door_blocks, val_fails
+			print("[AUDIT:%s seed=%d] props=%d chairs=%d bad_chairs=%d overlaps=%d door_blocks=%d corridor_blocks=%d val_fails=%d" % [
+				theme, seed_v, props.size(), chairs_checked, chairs_bad, overlaps, door_blocks, corridor_blocks, val_fails
 			])
 		_inst.queue_free()
 		_inst = null

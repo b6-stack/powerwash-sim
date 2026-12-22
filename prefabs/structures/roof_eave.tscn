@@ -8,6 +8,10 @@ script = ExtResource("1_prefab")
 prefab_id = "roof_eave"
 footprint_size = Vector2(6.0, 0.28)
 clearance_margin = 0.2
+walkway_clearance = 0.8
+keep_clear_front_depth = 1.6
+hot_zones = PackedStringArray("GutterTrough")
+orient_mode = 2
 default_bot_role = 3
 category_tags = PackedStringArray("gutters")
 
