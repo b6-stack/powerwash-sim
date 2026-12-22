@@ -1,4 +1,4 @@
-[gd_scene load_steps=5 format=3]
+[gd_scene load_steps=6 format=3]
 
 [ext_resource type="Script" path="res://scripts/cleanable_prefab.gd" id="1_prefab"]
 [ext_resource type="Script" path="res://scripts/cleanable_surface.gd" id="2_surf"]
@@ -11,6 +11,9 @@ roughness = 0.15
 [sub_resource type="BoxMesh" id="Mesh_Water"]
 material = SubResource("Mat_Water")
 size = Vector3(6.16, 0.04, 3.96)
+
+[sub_resource type="BoxShape3D" id="Shape_WaterBarrier"]
+size = Vector3(6.24, 2.2, 4.04)
 
 [node name="InGroundPool" type="Node3D"]
 script = ExtResource("1_prefab")
@@ -179,16 +182,24 @@ category_tags = PackedStringArray("pools", "fixtures")
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.08, 0)
 mesh = SubResource("Mesh_Water")
 
+[node name="PoolWaterBarrier" type="StaticBody3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.0, 0)
+collision_layer = 2
+collision_mask = 0
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="PoolWaterBarrier"]
+shape = SubResource("Shape_WaterBarrier")
+
 [node name="ApproachAnchors" type="Node3D" parent="."]
 
 [node name="DeckN" type="Marker3D" parent="ApproachAnchors"]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.14, -2.75)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.0, -3.85)
 
 [node name="DeckS" type="Marker3D" parent="ApproachAnchors"]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.14, 2.75)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.0, 3.85)
 
 [node name="DeckW" type="Marker3D" parent="ApproachAnchors"]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -3.75, 0.14, 0)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -4.95, 0.0, 0)
 
 [node name="DeckE" type="Marker3D" parent="ApproachAnchors"]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 3.75, 0.14, 0)
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 4.95, 0.0, 0)

@@ -1701,11 +1701,11 @@ func _step_bot(delta: float) -> void:
 		if wall_n.length_squared() < 0.01:
 			var from_c := Vector3(global_position.x - obj_center.x, 0.0, global_position.z - obj_center.z)
 			wall_n = from_c.normalized() if from_c.length_squared() > 0.01 else Vector3.BACK
-		var pref_stand := clampf((2.45 if obj_center.y >= 2.2 else (3.0 if desired_nozzle == 3 else (2.75 if desired_nozzle == 2 else 3.15))) + stand_bias, 1.8, 3.8)
+		var pref_stand := clampf((2.25 if obj_center.y >= 2.2 else (2.45 if desired_nozzle == 3 else (2.35 if desired_nozzle == 2 else 2.65))) + stand_bias, 1.6, 3.1)
 		var goal_xz := Vector3(_bot_target_pos.x + wall_n.x * pref_stand, 0.0, _bot_target_pos.z + wall_n.z * pref_stand)
 		if LevelNavBaker.is_nav_ready(get_world_3d()):
 			var w_map := get_world_3d().get_navigation_map()
-			for try_d in [pref_stand, 2.25, 1.65, 3.10, 1.15]:
+			for try_d in [pref_stand, 2.0, 1.55, 2.75, 1.15]:
 				var cand_xz := Vector3(_bot_target_pos.x + wall_n.x * try_d, 0.0, _bot_target_pos.z + wall_n.z * try_d)
 				var snapped := NavigationServer3D.map_get_closest_point(w_map, cand_xz)
 				if Vector2(snapped.x - cand_xz.x, snapped.z - cand_xz.z).length() <= 0.45:
@@ -1719,13 +1719,13 @@ func _step_bot(delta: float) -> void:
 			_bot_stall_t = minf(_bot_stall_t, 2.0)
 	elif is_flat_floor:
 		# Lawn-mower FLOOR / CARPET mode: use TRUE _bot_target_pos (never lagging _bot_aim_pos!)
-		# and route cleanly AROUND props with NavMesh!
-		var ideal_floor := clampf(2.9 + stand_bias, 2.1, 3.8)
+		# and route cleanly AROUND props with NavMesh at effective close pressure range!
+		var ideal_floor := clampf(2.35 + stand_bias, 1.75, 3.0)
 		var true_to := Vector3(_bot_target_pos.x - global_position.x, 0.0, _bot_target_pos.z - global_position.z)
 		var true_horiz := true_to.length()
 		if true_horiz > 0.01:
 			var fwd_dir := true_to / true_horiz
-			if true_horiz > ideal_floor + 0.45 or true_horiz < ideal_floor - 0.65:
+			if true_horiz > ideal_floor + 0.35 or true_horiz < ideal_floor - 0.55:
 				var goal_xz := Vector3(_bot_target_pos.x, 0.0, _bot_target_pos.z) - fwd_dir * ideal_floor
 				var to_goal := Vector3(goal_xz.x - global_position.x, 0.0, goal_xz.z - global_position.z)
 				if to_goal.length() > 0.28:
@@ -1898,12 +1898,14 @@ func _step_bot(delta: float) -> void:
 		_bot_blocked_t = 0.0
 
 	var true_dist := eye.distance_to(_bot_target_pos)
-	var locked_on: bool = (_bot_facing_dirty and not stream_obstructed and not _bot_orbit_moving and aim_dot >= 0.90 and dist <= max_r + 0.5 and true_dist <= max_r + 0.65 and _bot_target != null and not _bot_target.is_completed)
+	# Effective high-pressure range gate: walk in close instead of arcing weak mist from 5m+ away!
+	var eff_r: float = minf(max_r * 0.80, 3.7) if _nozzle_idx == 3 else (max_r * 0.88)
+	var locked_on: bool = (_bot_facing_dirty and not stream_obstructed and not _bot_orbit_moving and aim_dot >= 0.90 and dist <= eff_r and true_dist <= eff_r + 0.25 and _bot_target != null and not _bot_target.is_completed)
 	if locked_on:
 		_bot_spray_hold_t = 0.70
 	else:
 		_bot_spray_hold_t = maxf(0.0, _bot_spray_hold_t - delta)
-	var should_spray: bool = (not stream_obstructed and not _bot_orbit_moving and aim_dot >= 0.82 and dist <= max_r + 0.7 and true_dist <= max_r + 0.85 and _bot_spray_hold_t > 0.0)
+	var should_spray: bool = (not stream_obstructed and not _bot_orbit_moving and aim_dot >= 0.82 and dist <= eff_r + 0.25 and true_dist <= eff_r + 0.40 and _bot_spray_hold_t > 0.0)
 	if should_spray != _is_spraying:
 		set_spraying(should_spray)
 	if _is_spraying:
@@ -1972,17 +1974,13 @@ func _build_bot_ring_map(surf: CleanableSurface) -> void:
 		if is_pool_ladder and dir.dot(ladder_deck_dir) < -0.15:
 			_bot_ring.append({"slot": s, "angle": ang, "pos": ctr + dir * 2.0, "eye": ctr + dir * 2.0 + Vector3(0, probe_eye_h, 0), "valid": false, "tried": true})
 			continue
-		# Directional surface distance from object center along `dir` (tiny 0.03m behind a bench, 1.02m off its end!)
+		# Directional surface distance from object center along `dir` (tight effective range — no 6m cross-pool arcing!)
 		var surf_ext := absf(dir.x) * hx_world + absf(dir.z) * hz_world
-		var r_mid := clampf(surf_ext + 1.32, 1.38, 2.55)
-		var r_far := clampf(surf_ext + (1.65 if is_low_or_thin else 1.95), 1.75, 3.3)
-		var r_tight := clampf(surf_ext + 0.92, 0.95, 2.15)
-		var r_wide := clampf(surf_ext + 2.55, 2.6, 4.3)
+		var r_mid := clampf(surf_ext + 1.15, 1.25, 2.25)
+		var r_far := clampf(surf_ext + (1.45 if is_low_or_thin else 1.65), 1.55, 2.85)
+		var r_tight := clampf(surf_ext + 0.88, 0.92, 1.95)
+		var r_wide := clampf(surf_ext + 2.15, 2.2, 3.35)
 		var try_radii := [r_mid, r_far, r_tight, r_wide]
-		# Pool copings face inward across 4m+ of water -> probe far enough to reach the opposite solid deck!
-		if surf.surface_title.to_lower().find("pool coping") >= 0:
-			try_radii.append(clampf(surf_ext + 4.85, 4.4, 5.6))
-			try_radii.append(clampf(surf_ext + 5.6, 5.2, 6.2))
 		var valid := false
 		var chosen_pos := Vector3(ctr.x + dir.x * r_mid, global_position.y, ctr.z + dir.z * r_mid)
 		var chosen_eye := chosen_pos + Vector3(0, probe_eye_h, 0)
@@ -2055,9 +2053,62 @@ func _build_bot_ring_map(surf: CleanableSurface) -> void:
 			chosen_pos = fallback_pos
 			chosen_eye = fallback_eye
 
-		_bot_ring.append({"slot": s, "angle": ang, "pos": chosen_pos, "eye": chosen_eye, "valid": valid, "tried": false})
+		_bot_ring.append({"slot": s, "angle": ang, "pos": chosen_pos, "eye": chosen_eye, "valid": valid, "tried": false, "is_anchor": false})
 		if valid:
 			_bot_ring_valid_count += 1
+
+	# Upgrade matching ring slots with authored CleanablePrefab ApproachAnchors (effective prefab cleaning angles!)
+	var pf_owner: CleanablePrefab = null
+	var p_walk: Node = surf.get_parent()
+	while p_walk != null:
+		if p_walk is CleanablePrefab:
+			pf_owner = p_walk as CleanablePrefab
+			break
+		p_walk = p_walk.get_parent()
+	if pf_owner != null:
+		for anc in pf_owner.get_approach_anchors():
+			var a_pos: Vector3 = anc["pos"]
+			if Vector2(a_pos.x - ctr.x, a_pos.z - ctr.z).length() > 3.6:
+				continue
+			var gq_a := PhysicsRayQueryParameters3D.create(a_pos + Vector3(0, 1.4, 0), a_pos + Vector3(0, -1.6, 0))
+			gq_a.collision_mask = 1
+			gq_a.exclude = [get_rid()]
+			var gh_a := space.intersect_ray(gq_a)
+			if gh_a.is_empty():
+				continue
+			var stand_a := Vector3(a_pos.x, (gh_a["position"] as Vector3).y, a_pos.z)
+			if has_ring_bounds and not playable_ring.grow(-0.30).has_point(Vector2(stand_a.x, stand_a.z)):
+				continue
+			var sq_a := PhysicsShapeQueryParameters3D.new()
+			sq_a.shape = _bot_probe_sphere
+			sq_a.transform = Transform3D(Basis.IDENTITY, stand_a + Vector3(0, 0.95, 0))
+			sq_a.collision_mask = 3
+			sq_a.exclude = [get_rid()]
+			if not space.intersect_shape(sq_a, 1).is_empty():
+				continue
+			if nav_ready_ring:
+				var gs_a := NavigationServer3D.map_get_closest_point(nav_map_ring, stand_a)
+				var p_a := NavigationServer3D.map_get_path(nav_map_ring, feet_snapped_ring, gs_a, true)
+				if p_a.is_empty():
+					continue
+				var lw_a := p_a[p_a.size() - 1]
+				if Vector2(lw_a.x - stand_a.x, lw_a.z - stand_a.z).length() > 0.90:
+					continue
+			var eye_a := stand_a + Vector3(0, probe_eye_h, 0)
+			var lq_a := PhysicsRayQueryParameters3D.create(eye_a, ctr)
+			lq_a.collision_mask = 1
+			lq_a.exclude = self_rids
+			if not space.intersect_ray(lq_a).is_empty():
+				continue
+			var ang_a := atan2(stand_a.z - ctr.z, stand_a.x - ctr.x)
+			var s_idx := posmod(int(round((ang_a / TAU) * float(BOT_RING_SLOTS))), BOT_RING_SLOTS)
+			var was_valid := bool(_bot_ring[s_idx]["valid"])
+			_bot_ring[s_idx]["pos"] = stand_a
+			_bot_ring[s_idx]["eye"] = eye_a
+			_bot_ring[s_idx]["valid"] = true
+			_bot_ring[s_idx]["is_anchor"] = true
+			if not was_valid:
+				_bot_ring_valid_count += 1
 
 
 func _plan_next_ring_view(surf: CleanableSurface) -> bool:
@@ -2086,18 +2137,21 @@ func _plan_next_ring_view(surf: CleanableSurface) -> bool:
 			var fp: Vector3 = sm["pos"]
 			var fn: Vector3 = sm["normal"]
 			var to_e := v_eye - fp
-			if to_e.length_squared() > 0.01:
-				var d := fn.dot(to_e.normalized())
+			var dist_e := to_e.length()
+			if dist_e > 0.05:
+				var d := fn.dot(to_e / dist_e)
 				if d > 0.14:
-					# Strongly prefer dead-on perpendicular views over glancing edge-on angles!
-					vis_score += pow(clampf(d, 0.0, 1.0), 1.6)
+					# Strongly prefer close, dead-on perpendicular views over distant/glancing angles!
+					var dist_w := clampf(1.0 - maxf(0.0, dist_e - 2.5) * 0.28, 0.18, 1.0)
+					vis_score += pow(clampf(d, 0.0, 1.0), 1.6) * dist_w
 		if vis_score <= 0.01:
 			continue
 		# Gently avoid viewpoints sitting up on top of chairs/tables when floor views exist
 		var elev_pen := 1.0 if v_pos.y <= 0.35 else 1.45
+		var anchor_bonus := 1.35 if bool(node.get("is_anchor", false)) else 1.0
 		var raw_diff := absi(i - cur_slot)
 		var ring_hops := mini(raw_diff, BOT_RING_SLOTS - raw_diff)
-		var score := vis_score / (elev_pen * (1.0 + 0.09 * float(ring_hops)))
+		var score := (vis_score * anchor_bonus) / (elev_pen * (1.0 + 0.09 * float(ring_hops)))
 		if score > best_score:
 			best_score = score
 			best_slot = i
