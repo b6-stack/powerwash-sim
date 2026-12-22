@@ -28,8 +28,35 @@ enum OrientMode {
 
 func _ready() -> void:
 	apply_role_defaults()
+	_ensure_obstacle_barrier()
 	if not is_in_group("cleanable_prefab"):
 		add_to_group("cleanable_prefab")
+
+
+func _ensure_obstacle_barrier() -> void:
+	## Auto-attaches a clean full-height layer-2 movement blocker matching footprint_size
+	## on every obstacle prop (loungers, chairs, benches, tables, planters, bins, etc.).
+	## Layer 2 blocks Player/Bot movement (mask=3) cleanly with vertical walls so low 0.29m frames
+	## can NEVER wedge under the player capsule, while staying 100% invisible to spray/LOS rays (mask=1)!
+	if not exclude_from_navmesh or default_bot_role == CleanableSurface.BotRole.FLOOR:
+		return
+	if prefab_id in ["wall_bay", "corner_post", "roof_eave"]:
+		return
+	if footprint_size.x <= 0.12 or footprint_size.y <= 0.12:
+		return
+	if get_node_or_null("PropObstacleBarrier") != null:
+		return
+	var sb := StaticBody3D.new()
+	sb.name = "PropObstacleBarrier"
+	sb.collision_layer = 2
+	sb.collision_mask = 0
+	sb.position = Vector3(0.0, 0.825, 0.0)
+	var cs := CollisionShape3D.new()
+	var bs := BoxShape3D.new()
+	bs.size = Vector3(footprint_size.x, 1.65, footprint_size.y)
+	cs.shape = bs
+	sb.add_child(cs)
+	add_child(sb)
 
 
 func apply_role_defaults() -> void:
