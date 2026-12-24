@@ -653,6 +653,26 @@ func _build_options_tab() -> void:
 	form.add_child(tgt_chk)
 	form.add_child(_mk_label(""))
 
+	form.add_child(_mk_label("Time of Day:"))
+	var tod_opt := OptionButton.new()
+	tod_opt.custom_minimum_size = Vector2(220, 40)
+	for t in ["Morning", "Noon", "Sunset", "Night"]:
+		tod_opt.add_item(t)
+	tod_opt.selected = int(gs.time_of_day)
+	tod_opt.item_selected.connect(func(i): gs.set_option_time_of_day(i))
+	form.add_child(tod_opt)
+	form.add_child(_mk_label(""))
+
+	form.add_child(_mk_label("Weather:"))
+	var w_opt := OptionButton.new()
+	w_opt.custom_minimum_size = Vector2(220, 40)
+	for w in ["Clear", "Overcast", "Light Rain"]:
+		w_opt.add_item(w)
+	w_opt.selected = int(gs.weather_mode)
+	w_opt.item_selected.connect(func(i): gs.set_option_weather_mode(i))
+	form.add_child(w_opt)
+	form.add_child(_mk_label(""))
+
 
 func _mk_label(txt: String) -> Label:
 	var l := Label.new()

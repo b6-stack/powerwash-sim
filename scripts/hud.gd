@@ -58,6 +58,7 @@ var _orig_fog_aerial: float = 0.0
 var _orig_fog_sky_affect: float = 1.0
 var _tool_buttons: Array[Button] = []
 var _pause_menu: PauseMenu
+var _rain_particles: CPUParticles3D
 
 var _current_nozzle_name: String = "25° Medium"
 var _is_fan_vertical: bool = false
@@ -84,8 +85,11 @@ func _ready() -> void:
 	_setup_extra_hud()
 	_setup_pause_menu()
 	_apply_touch_visibility()
+	_apply_atmosphere()
 	if has_node("/root/GameState"):
-		get_node("/root/GameState").settings_changed.connect(_apply_touch_visibility)
+		var gs := get_node("/root/GameState")
+		gs.settings_changed.connect(_apply_touch_visibility)
+		gs.settings_changed.connect(_apply_atmosphere)
 
 	refresh_surfaces()
 	_apply_safe_area()
@@ -118,6 +122,109 @@ func _apply_touch_visibility() -> void:
 	aim_pad.visible = show_touch and _use_dual_stick
 	# Keep SprayButton handled exclusively by ScreenTouch on touch devices for smooth multi-touch;
 	# all other standard Buttons use native pressed signals via emulate_mouse_from_touch=true.
+
+
+func _apply_atmosphere() -> void:
+	if not has_node("/root/GameState") or get_tree().current_scene == null:
+		return
+	var gs := get_node("/root/GameState")
+	var tod: int = int(gs.time_of_day) # 0: Morning, 1: Noon, 2: Sunset, 3: Night
+	var weather: int = int(gs.weather_mode) # 0: Clear, 1: Overcast, 2: Light Rain
+
+	if _world_env == null:
+		_world_env = get_tree().current_scene.find_child("WorldEnvironment", true, false) as WorldEnvironment
+	var sun := get_tree().current_scene.find_child("Sun", true, false) as DirectionalLight3D
+	var fill := get_tree().current_scene.find_child("FillLight", true, false) as DirectionalLight3D
+
+	# Time-of-day presets: [pitch_deg, yaw_deg, sun_col, sun_energy, fill_col, fill_energy, sky_top, sky_hor, amb_col, amb_energy]
+	var tod_table := [
+		[-26.0, 38.0, Color(1.0, 0.89, 0.74), 1.05, Color(0.68, 0.78, 0.94), 0.35, Color(0.28, 0.56, 0.88), Color(0.95, 0.83, 0.70), Color(0.82, 0.84, 0.90), 0.50],
+		[-56.0, 28.0, Color(1.0, 0.98, 0.92), 1.25, Color(0.70, 0.82, 0.98), 0.38, Color(0.24, 0.58, 0.92), Color(0.74, 0.88, 0.98), Color(0.82, 0.86, 0.92), 0.55],
+		[-14.0, -45.0, Color(1.0, 0.58, 0.32), 0.95, Color(0.55, 0.50, 0.78), 0.30, Color(0.22, 0.24, 0.52), Color(0.96, 0.56, 0.36), Color(0.78, 0.60, 0.58), 0.45],
+		[-40.0, 15.0, Color(0.45, 0.58, 0.88), 0.35, Color(0.24, 0.32, 0.52), 0.22, Color(0.03, 0.05, 0.14), Color(0.09, 0.13, 0.24), Color(0.22, 0.28, 0.44), 0.36],
+	]
+	var p: Array = tod_table[clampi(tod, 0, 3)]
+
+	var weather_mult := 1.0
+	var sky_desat := 0.0
+	var want_fog := false
+	var fog_col := p[7] as Color
+	var fog_density := 0.0
+	if weather == 1: # Overcast
+		weather_mult = 0.62
+		sky_desat = 0.48
+		want_fog = true
+		fog_col = (p[7] as Color).lerp(Color(0.62, 0.66, 0.70), 0.65)
+		fog_density = 0.011
+	elif weather == 2: # Light Rain
+		weather_mult = 0.52
+		sky_desat = 0.62
+		want_fog = true
+		fog_col = (p[7] as Color).lerp(Color(0.46, 0.52, 0.60), 0.72)
+		fog_density = 0.016
+
+	if sun:
+		sun.rotation_degrees = Vector3(float(p[0]), float(p[1]), 0.0)
+		sun.light_color = (p[2] as Color).lerp(Color(0.75, 0.78, 0.82), sky_desat * 0.5)
+		sun.light_energy = float(p[3]) * weather_mult
+	if fill:
+		fill.light_color = p[4]
+		fill.light_energy = float(p[5]) * lerpf(1.0, 0.8, sky_desat)
+
+	if _world_env and _world_env.environment:
+		var env := _world_env.environment
+		env.ambient_light_color = (p[8] as Color).lerp(Color(0.55, 0.58, 0.64), sky_desat * 0.45)
+		env.ambient_light_energy = float(p[9]) * lerpf(1.0, 0.85, sky_desat)
+		if env.sky and env.sky.sky_material is ProceduralSkyMaterial:
+			var sm := env.sky.sky_material as ProceduralSkyMaterial
+			var gray_top := Color(0.42, 0.46, 0.52) if tod != 3 else Color(0.06, 0.08, 0.14)
+			var gray_hor := Color(0.60, 0.64, 0.68) if tod != 3 else Color(0.10, 0.13, 0.20)
+			sm.sky_top_color = (p[6] as Color).lerp(gray_top, sky_desat)
+			sm.sky_horizon_color = (p[7] as Color).lerp(gray_hor, sky_desat)
+			sm.ground_horizon_color = sm.sky_horizon_color * 0.72
+
+		_orig_fog_enabled = want_fog
+		_orig_fog_mode = Environment.FOG_MODE_EXPONENTIAL
+		_orig_fog_color = fog_col
+		_orig_fog_density = fog_density
+		_orig_fog_sky_affect = 0.55 if want_fog else 1.0
+		if _vision_mode == 0:
+			env.fog_enabled = want_fog
+			env.fog_mode = Environment.FOG_MODE_EXPONENTIAL
+			env.fog_light_color = fog_col
+			env.fog_density = fog_density
+			env.fog_sky_affect = _orig_fog_sky_affect
+
+	_update_rain_particles(weather == 2)
+
+
+func _update_rain_particles(enabled: bool) -> void:
+	if enabled and _rain_particles == null and _player != null:
+		_rain_particles = CPUParticles3D.new()
+		_rain_particles.name = "WeatherRain"
+		_rain_particles.amount = 110
+		_rain_particles.lifetime = 0.75
+		_rain_particles.preprocess = 0.4
+		_rain_particles.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
+		_rain_particles.emission_box_extents = Vector3(7.0, 0.4, 7.0)
+		_rain_particles.direction = Vector3(0.06, -1.0, 0.04)
+		_rain_particles.spread = 3.0
+		_rain_particles.gravity = Vector3.ZERO
+		_rain_particles.initial_velocity_min = 12.0
+		_rain_particles.initial_velocity_max = 15.0
+		_rain_particles.position = Vector3(0.0, 6.5, 0.0)
+		var mesh := BoxMesh.new()
+		mesh.size = Vector3(0.015, 0.34, 0.015)
+		var mat := StandardMaterial3D.new()
+		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		mat.albedo_color = Color(0.76, 0.88, 1.0, 0.42)
+		mesh.material = mat
+		_rain_particles.mesh = mesh
+		_player.add_child(_rain_particles)
+	if _rain_particles != null:
+		_rain_particles.emitting = enabled
+		_rain_particles.visible = enabled
 	if show_touch and DisplayServer.is_touchscreen_available():
 		spray_button.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	else:

@@ -203,6 +203,8 @@ var invert_y: bool = false
 var touch_controls_mode: int = 0 # 0: Auto, 1: Always On, 2: Off
 var vision_palette: int = 0 # 0: Soft Blue, 1: Mint Sage, 2: Warm Sand
 var show_target_hud: bool = true # Option to toggle crosshair target % readout (auto-hidden when Bot is active)
+var time_of_day: int = 1 # 0: Morning, 1: Noon, 2: Sunset, 3: Night
+var weather_mode: int = 0 # 0: Clear, 1: Overcast, 2: Light Rain
 
 # Active job configuration
 var mode: String = "fixed" # "fixed" | "procedural"
@@ -363,6 +365,18 @@ func set_option_vision_palette(idx: int) -> void:
 
 func set_option_show_target_hud(val: bool) -> void:
 	show_target_hud = val
+	settings_changed.emit()
+	save_data()
+
+
+func set_option_time_of_day(idx: int) -> void:
+	time_of_day = clampi(idx, 0, 3)
+	settings_changed.emit()
+	save_data()
+
+
+func set_option_weather_mode(idx: int) -> void:
+	weather_mode = clampi(idx, 0, 2)
 	settings_changed.emit()
 	save_data()
 
@@ -696,6 +710,8 @@ func save_data() -> void:
 	cfg.set_value("options", "touch_controls_mode", touch_controls_mode)
 	cfg.set_value("options", "vision_palette", vision_palette)
 	cfg.set_value("options", "show_target_hud", show_target_hud)
+	cfg.set_value("options", "time_of_day", time_of_day)
+	cfg.set_value("options", "weather_mode", weather_mode)
 	cfg.set_value("bot", "profile_id", bot_profile_id)
 	cfg.set_value("bot", "priority_order", bot_priority_order)
 	cfg.set_value("bot", "skipped_categories", bot_skipped_categories)
@@ -719,6 +735,8 @@ func load_data() -> void:
 	touch_controls_mode = int(cfg.get_value("options", "touch_controls_mode", 0))
 	vision_palette = clampi(int(cfg.get_value("options", "vision_palette", 0)), 0, VISION_PALETTES.size() - 1)
 	show_target_hud = bool(cfg.get_value("options", "show_target_hud", true))
+	time_of_day = clampi(int(cfg.get_value("options", "time_of_day", 1)), 0, 3)
+	weather_mode = clampi(int(cfg.get_value("options", "weather_mode", 0)), 0, 2)
 	bot_profile_id = str(cfg.get_value("bot", "profile_id", "pro"))
 	var po = cfg.get_value("bot", "priority_order", DEFAULT_PRIORITY_CATEGORIES)
 	if po is PackedStringArray and po.size() > 0:

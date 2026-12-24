@@ -187,6 +187,37 @@ func _build_ui() -> void:
 	tgt.button_pressed = bool(gs.show_target_hud)
 	tgt.toggled.connect(func(on): gs.set_option_show_target_hud(on))
 	_options_box.add_child(tgt)
+
+	var tod_row := HBoxContainer.new()
+	tod_row.add_theme_constant_override("separation", 10)
+	var tod_lbl := Label.new()
+	tod_lbl.text = "Time of Day"
+	tod_lbl.custom_minimum_size = Vector2(120, 0)
+	tod_row.add_child(tod_lbl)
+	var tod_opt := OptionButton.new()
+	tod_opt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	for t in ["Morning", "Noon", "Sunset", "Night"]:
+		tod_opt.add_item(t)
+	tod_opt.selected = int(gs.time_of_day)
+	tod_opt.item_selected.connect(func(i): gs.set_option_time_of_day(i))
+	tod_row.add_child(tod_opt)
+	_options_box.add_child(tod_row)
+
+	var w_row := HBoxContainer.new()
+	w_row.add_theme_constant_override("separation", 10)
+	var w_lbl := Label.new()
+	w_lbl.text = "Weather"
+	w_lbl.custom_minimum_size = Vector2(120, 0)
+	w_row.add_child(w_lbl)
+	var w_opt := OptionButton.new()
+	w_opt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	for w in ["Clear", "Overcast", "Light Rain"]:
+		w_opt.add_item(w)
+	w_opt.selected = int(gs.weather_mode)
+	w_opt.item_selected.connect(func(i): gs.set_option_weather_mode(i))
+	w_row.add_child(w_opt)
+	_options_box.add_child(w_row)
+
 	_add_btn(_options_box, "Back", func():
 		_options_box.visible = false
 		_main_box.visible = true
