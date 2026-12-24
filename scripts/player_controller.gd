@@ -921,6 +921,31 @@ func _unhandled_input(event: InputEvent) -> void:
 				toggle_demo_recording()
 
 
+func _try_step_up(delta: float) -> void:
+	## Smoothly steps over doorway thresholds, welcome mats, rugs, and low curbs up to 0.15m.
+	var horiz := Vector3(velocity.x, 0.0, velocity.z)
+	if horiz.length_squared() < 0.001:
+		return
+	var step_motion := horiz * delta
+	if not test_move(global_transform, step_motion):
+		return
+	const STEP_HEIGHT := 0.15
+	var up_xform := global_transform
+	var up_col := KinematicCollision3D.new()
+	if test_move(up_xform, Vector3(0.0, STEP_HEIGHT, 0.0), up_col):
+		return
+	up_xform.origin.y += STEP_HEIGHT
+	# Use a slightly larger probe horizontally so we clear the lip cleanly.
+	var probe := horiz.normalized() * maxf(step_motion.length(), 0.08)
+	if test_move(up_xform, probe):
+		return
+	up_xform.origin += step_motion
+	var down_col := KinematicCollision3D.new()
+	if test_move(up_xform, Vector3(0.0, -STEP_HEIGHT - 0.02, 0.0), down_col):
+		if down_col.get_normal().y >= 0.7:
+			global_position.y += STEP_HEIGHT + down_col.get_travel().y + 0.005
+
+
 func _rotate_look(delta_rad: Vector2) -> void:
 	_yaw -= delta_rad.x
 	var dy := -delta_rad.y if _invert_y else delta_rad.y
@@ -1037,6 +1062,7 @@ func _physics_process(delta: float) -> void:
 		velocity.y -= 15.0 * delta
 	else:
 		velocity.y = 0.0
+		_try_step_up(delta)
 
 	move_and_slide()
 

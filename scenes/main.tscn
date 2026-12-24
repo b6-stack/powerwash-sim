@@ -32,7 +32,7 @@ size = Vector3(0.8, 12, 13)
 size = Vector2(14, 11)
 
 [sub_resource type="CapsuleShape3D" id="CapsuleShape3D_player"]
-radius = 0.35
+radius = 0.28
 height = 1.7
 
 [sub_resource type="CylinderMesh" id="CylinderMesh_wand"]
